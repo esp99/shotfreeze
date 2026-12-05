@@ -1,11 +1,11 @@
 ---
 id: TASK-4
 title: Frozen-screen overlay with region selection
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-05T07:48:04Z'
-updated_date: '2026-12-05T12:31:55Z'
+updated_date: '2026-12-05T20:30:55Z'
 labels:
   - capture
 milestone: m-1
@@ -28,12 +28,12 @@ The core capture flow: the screen freezes as an image so menus and tooltips stay
 - [x] #1 Starting a capture shows a frozen image of the screen covering every monitor
 - [x] #2 Dragging selects a rectangle with live pixel dimensions and a magnifier for precise edges
 - [x] #3 The selection can be adjusted with handles before confirming
-- [x] #4 Esc cancels the capture without saving at any point; Enter or Tab confirms an adjusted selection; releasing the mouse confirms a plain drag
+- [x] #4 Esc leaves the capture without saving; Enter or a double-click confirms an adjusted selection; releasing the mouse confirms a plain drag
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Owner tried the confirm behaviour in the running app (release captures; Shift-release, then Enter or Tab; Esc cancels) and accepted it or asked for changes
+- [x] #1 Owner tried the confirm behaviour in the running app (release captures; Shift-release, then Enter or Tab; Esc cancels) and accepted it or asked for changes
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -72,4 +72,12 @@ Update (2026-12-05, session 2):
 - The owner's run of the test script failed with "Cannot find path D:\metadata.json". Cause: no overlay appeared (the app was not running, which reproduces the exact output), and the script carried on with a missing capture. In dev mode a cold first capture can also take longer than the old 3 s wait, because the overlay pages load slowly from Vite right after startup. The script moved to scripts/capture-test.ps1 (committed). It now fails clearly if the app is not running, the hotkey is not Print Screen, no overlay appears within 5 s, or no capture is saved; it prints PASS or CHECK. Verified PASS on both monitors.
 
 Update (2026-12-05, session 3): the owner ran scripts/capture-test.ps1 and reported it OK. The DoD item (owner tries Shift-release then Enter/Tab, and Esc) is still open, so the task stays In Progress until the owner confirms that behaviour.
+
+Owner review (2026-12-05, session 4): Shift-release then Enter works, and a plain release saves the capture (the owner first thought it was lost, then found it in the library). Tab did not work for the owner and they chose Enter only, so Tab was removed from the code, the hint, and AC #4. The owner asked for Esc to step back from a selection instead of cancelling; that is TASK-26, which refines AC #4 (Esc with nothing selected still leaves without saving).
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Frozen-screen overlay with region selection: every monitor is frozen and shown in its own overlay; drag to select with live W x H and a loupe; release saves; Shift-release keeps the selection with 8 handles and move, then Enter or a double-click saves; Esc leaves without saving. Selections are cropped from the frozen frame in physical pixels and matched a GDI grab pixel for pixel on both monitors at 100%. The owner tried the confirm behaviour and accepted it with Enter only (Tab removed). Scaled displays are tracked in TASK-19; Esc stepping back from a selection in TASK-26.
+<!-- SECTION:FINAL_SUMMARY:END -->
