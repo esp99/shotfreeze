@@ -90,9 +90,133 @@ pub fn crop(image: &RgbaImage, rect: PixelRect) -> Result<RgbaImage, String> {
     Ok(image::imageops::crop_imm(image, rect.x, rect.y, rect.width, rect.height).to_image())
 }
 
+/// A rectangle in physical desktop pixels, which can cover several monitors.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct DesktopRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl DesktopRect {
+    fn right(&self) -> i64 {
+        self.x as i64 + self.width as i64
+    }
+
+    fn bottom(&self) -> i64 {
+        self.y as i64 + self.height as i64
+    }
+
+    /// The overlapping part of two rectangles, or `None` if they don't touch.
+    pub fn intersection(&self, other: &DesktopRect) -> Option<DesktopRect> {
+        let left = self.x.max(other.x);
+        let top = self.y.max(other.y);
+        let right = self.right().min(other.right());
+        let bottom = self.bottom().min(other.bottom());
+        (right > left as i64 && bottom > top as i64).then(|| DesktopRect {
+            x: left,
+            y: top,
+            width: (right - left as i64) as u32,
+            height: (bottom - top as i64) as u32,
+        })
+    }
+}
+
+impl FrozenMonitor {
+    pub fn bounds(&self) -> DesktopRect {
+        DesktopRect { x: self.x, y: self.y, width: self.width(), height: self.height() }
+    }
+}
+
+/// The smallest rectangle that contains every monitor.
+pub fn desktop_bounds(monitors: &[FrozenMonitor]) -> Option<DesktopRect> {
+    let left = monitors.iter().map(|m| m.x).min()?;
+    let top = monitors.iter().map(|m| m.y).min()?;
+    let right = monitors.iter().map(|m| m.bounds().right()).max()?;
+    let bottom = monitors.iter().map(|m| m.bounds().bottom()).max()?;
+    Some(DesktopRect { x: left, y: top, width: (right - left as i64) as u32, height: (bottom - top as i64) as u32 })
+}
+
+/// Builds the image of a desktop rectangle from the frozen monitors, for selections that
+/// cross monitor edges (all monitors, or a window spanning two of them).
+///
+/// The rectangle is first clipped to the desktop. Parts that no monitor covers, such as
+/// the gap beside a smaller monitor, stay transparent.
+pub fn compose(monitors: &[FrozenMonitor], rect: DesktopRect) -> Result<RgbaImage, String> {
+    let area = desktop_bounds(monitors)
+        .and_then(|desktop| desktop.intersection(&rect))
+        .ok_or_else(|| format!("Selection {rect:?} is outside every monitor"))?;
+    let mut output = RgbaImage::new(area.width, area.height);
+    for monitor in monitors {
+        let Some(overlap) = monitor.bounds().intersection(&area) else { continue };
+        let piece = crop(
+            &monitor.image,
+            PixelRect {
+                x: (overlap.x - monitor.x) as u32,
+                y: (overlap.y - monitor.y) as u32,
+                width: overlap.width,
+                height: overlap.height,
+            },
+        )?;
+        // `replace` copies the piece in at the given offset, including its alpha.
+        image::imageops::replace(&mut output, &piece, (overlap.x - area.x) as i64, (overlap.y - area.y) as i64);
+    }
+    Ok(output)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A monitor whose pixels encode their own desktop position, so tests can tell
+    /// exactly where each output pixel came from.
+    fn monitor_at(x: i32, y: i32, width: u32, height: u32) -> FrozenMonitor {
+        FrozenMonitor {
+            name: format!("monitor at {x},{y}"),
+            x,
+            y,
+            scale_factor: 1.0,
+            image: RgbaImage::from_fn(width, height, |px, py| {
+                image::Rgba([(x + px as i32) as u8, (y + py as i32) as u8, 1, 255])
+            }),
+        }
+    }
+
+    #[test]
+    fn desktop_bounds_cover_negative_coordinates() {
+        let monitors = [monitor_at(-20, 0, 20, 10), monitor_at(0, 0, 30, 15)];
+        assert_eq!(desktop_bounds(&monitors), Some(DesktopRect { x: -20, y: 0, width: 50, height: 15 }));
+    }
+
+    #[test]
+    fn compose_stitches_monitors_and_leaves_gaps_transparent() {
+        // Left monitor is shorter, so the bottom-left corner of the desktop is uncovered.
+        let monitors = [monitor_at(-20, 0, 20, 10), monitor_at(0, 0, 30, 15)];
+        let image = compose(&monitors, desktop_bounds(&monitors).unwrap()).unwrap();
+        assert_eq!(image.dimensions(), (50, 15));
+        assert_eq!(image.get_pixel(0, 0).0, [(-20i32) as u8, 0, 1, 255]);
+        assert_eq!(image.get_pixel(19, 9).0, [(-1i32) as u8, 9, 1, 255]);
+        assert_eq!(image.get_pixel(20, 14).0, [0, 14, 1, 255]);
+        assert_eq!(image.get_pixel(5, 12).0, [0, 0, 0, 0], "gap below the left monitor");
+    }
+
+    #[test]
+    fn compose_crosses_a_monitor_edge_and_clips_to_the_desktop() {
+        let monitors = [monitor_at(-20, 0, 20, 10), monitor_at(0, 0, 30, 15)];
+        // Starts off the desktop at the top: only rows 0..4 exist.
+        let rect = DesktopRect { x: -3, y: -2, width: 6, height: 6 };
+        let image = compose(&monitors, rect).unwrap();
+        assert_eq!(image.dimensions(), (6, 4));
+        assert_eq!(image.get_pixel(0, 0).0, [(-3i32) as u8, 0, 1, 255]);
+        assert_eq!(image.get_pixel(5, 3).0, [2, 3, 1, 255]);
+    }
+
+    #[test]
+    fn compose_rejects_rectangles_off_the_desktop() {
+        let monitors = [monitor_at(0, 0, 30, 15)];
+        assert!(compose(&monitors, DesktopRect { x: 40, y: 0, width: 5, height: 5 }).is_err());
+    }
 
     fn numbered_image() -> RgbaImage {
         RgbaImage::from_fn(10, 6, |x, y| image::Rgba([x as u8, y as u8, 7, 255]))

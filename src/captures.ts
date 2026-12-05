@@ -2,6 +2,7 @@
 
 export type CaptureSource =
   | { kind: 'monitor'; name: string }
+  | { kind: 'allMonitors'; monitors: number }
   | { kind: 'window'; title: string }
   | { kind: 'region'; monitor: string; x: number; y: number };
 
@@ -23,6 +24,8 @@ export function describeSource(source: CaptureSource): string {
   switch (source.kind) {
     case 'monitor':
       return `Full screen, ${monitorLabel(source.name)}`;
+    case 'allMonitors':
+      return `All ${source.monitors} monitors`;
     case 'window':
       return `Window "${source.title}"`;
     case 'region':

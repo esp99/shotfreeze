@@ -38,6 +38,8 @@ const PARTIAL_SUFFIX: &str = ".partial";
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum CaptureSource {
     Monitor { name: String },
+    /// Every monitor stitched into one image.
+    AllMonitors { monitors: u32 },
     Window { title: String },
     /// A region selected in the overlay. `x` and `y` are its top-left corner in
     /// physical desktop pixels, so captures from the same spot can be compared.

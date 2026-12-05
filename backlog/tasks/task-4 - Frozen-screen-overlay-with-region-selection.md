@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-05T07:48:04Z'
-updated_date: '2026-12-05T10:56:53Z'
+updated_date: '2026-12-05T12:31:55Z'
 labels:
   - capture
 milestone: m-1
@@ -70,4 +70,6 @@ Update (2026-12-05, session 2):
 - Tab now confirms an adjusted selection like Enter (verified: Shift-release, handle resize, Tab saved 400x250).
 - Owner review of Shift-on-release is added as a DoD item; the owner decides after hands-on testing.
 - The owner's run of the test script failed with "Cannot find path D:\metadata.json". Cause: no overlay appeared (the app was not running, which reproduces the exact output), and the script carried on with a missing capture. In dev mode a cold first capture can also take longer than the old 3 s wait, because the overlay pages load slowly from Vite right after startup. The script moved to scripts/capture-test.ps1 (committed). It now fails clearly if the app is not running, the hotkey is not Print Screen, no overlay appears within 5 s, or no capture is saved; it prints PASS or CHECK. Verified PASS on both monitors.
+
+Update (2026-12-05, session 3): the owner ran scripts/capture-test.ps1 and reported it OK. The DoD item (owner tries Shift-release then Enter/Tab, and Esc) is still open, so the task stays In Progress until the owner confirms that behaviour.
 <!-- SECTION:NOTES:END -->

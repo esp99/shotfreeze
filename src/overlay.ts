@@ -8,7 +8,8 @@
 //
 // Releasing the mouse captures right away. Holding Shift while releasing keeps the
 // selection on screen with handles for adjusting; Enter, Tab, or a double-click then
-// captures. Esc cancels the whole capture at any point.
+// captures. F captures the whole monitor under the pointer and A all monitors as one
+// image. Esc cancels the whole capture at any point.
 import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
@@ -201,6 +202,13 @@ function confirmSelection() {
   resetAfterCapture();
 }
 
+/** Captures the whole monitor under the pointer (`'monitor'`) or every monitor as one image. */
+function captureFullScreen(which: 'monitor' | 'all') {
+  if (!frame) return;
+  invoke(which === 'monitor' ? 'overlay_confirm_monitor' : 'overlay_confirm_all', { sessionId: frame.sessionId });
+  resetAfterCapture();
+}
+
 function cancelCapture() {
   if (!frame) return;
   invoke('overlay_cancel', { sessionId: frame.sessionId });
@@ -362,7 +370,7 @@ function colourAt(p: PixelPoint): string {
 function updateHint() {
   hint.textContent =
     mode.kind === 'idle'
-      ? 'Drag to select an area · Hold Shift while releasing to adjust it · Esc to cancel'
+      ? 'Drag to select an area · Shift while releasing to adjust · F full screen · A all monitors · Esc to cancel'
       : mode.kind === 'drawing'
         ? ''
         : 'Drag the edges to adjust · Enter or Tab to capture · Esc to cancel';
@@ -500,8 +508,13 @@ screenCanvas.addEventListener('pointerleave', () => {
 window.addEventListener('contextmenu', (event) => event.preventDefault());
 
 window.addEventListener('keydown', (event) => {
+  const plainKey = !event.ctrlKey && !event.altKey && !event.metaKey;
   if (event.key === 'Escape') {
     cancelCapture();
+  } else if (plainKey && event.key.toLowerCase() === 'f' && mode.kind !== 'drawing') {
+    captureFullScreen('monitor');
+  } else if (plainKey && event.key.toLowerCase() === 'a' && mode.kind !== 'drawing') {
+    captureFullScreen('all');
   } else if ((event.key === 'Enter' || event.key === 'Tab') && selection && mode.kind === 'adjusting') {
     // Tab would otherwise move keyboard focus, which means nothing on the overlay.
     event.preventDefault();

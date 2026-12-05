@@ -17,6 +17,7 @@
 //! its canvas can map one canvas pixel to one captured pixel on any display scaling.
 
 use crate::capture::{self, FrozenMonitor, PixelRect};
+use image::RgbaImage;
 use crate::library::CaptureSource;
 use crate::AppState;
 use serde::Serialize;
@@ -278,37 +279,92 @@ pub fn overlay_ready(window: WebviewWindow, session_id: u64) {
     }
 }
 
-/// Saves the selected region of this overlay's monitor and closes the overlays.
-#[tauri::command]
-pub fn overlay_confirm(window: WebviewWindow, session_id: u64, selection: PixelRect) {
-    let Some(index) = overlay_index(window.label()) else { return };
-    let app = window.app_handle().clone();
+/// Ends the capture session `session_id` and hands back its frozen frames, or `None` if
+/// that session is no longer current (already confirmed or cancelled).
+fn finish_session(app: &AppHandle, session_id: u64) -> Option<CaptureSession> {
     let session = {
         let mut slot = app.state::<OverlayState>().inner().session.lock().unwrap();
         if slot.as_ref().map(|s| s.id) != Some(session_id) {
-            return;
+            return None;
         }
         slot.take()
     };
     // Hide the overlays right away; encoding the PNG happens in the background.
-    end_session(&app);
+    end_session(app);
+    session
+}
 
-    let Some(monitor) = session.and_then(|s| s.monitors.into_iter().nth(index)) else { return };
+/// Builds the image from the frozen frames and saves it to the library on a background
+/// thread, so the overlay closes without waiting for the PNG encoder.
+///
+/// `make_capture` is a closure: a small function value that carries the data it needs
+/// (`move` hands it ownership). `Send + 'static` says it can safely run on another thread.
+fn save_in_background<F>(app: AppHandle, session: CaptureSession, make_capture: F)
+where
+    F: FnOnce(&[FrozenMonitor]) -> Result<(RgbaImage, CaptureSource), String> + Send + 'static,
+{
     std::thread::spawn(move || {
-        let result = capture::crop(&monitor.image, selection).and_then(|image| {
-            let source = CaptureSource::Region {
-                monitor: monitor.name.clone(),
-                x: monitor.x + selection.x as i32,
-                y: monitor.y + selection.y as i32,
-            };
-            app.state::<AppState>().library.save_capture(&image, source)
-        });
+        let result = make_capture(&session.monitors)
+            .and_then(|(image, source)| app.state::<AppState>().library.save_capture(&image, source));
         match result {
             Ok(metadata) => {
                 let _ = app.emit("library-changed", &metadata.id);
             }
             Err(error) => report_failure(&app, error),
         }
+    });
+}
+
+/// Saves the selected region of this overlay's monitor and closes the overlays.
+#[tauri::command]
+pub fn overlay_confirm(window: WebviewWindow, session_id: u64, selection: PixelRect) {
+    let Some(index) = overlay_index(window.label()) else { return };
+    let app = window.app_handle().clone();
+    let Some(session) = finish_session(&app, session_id) else { return };
+    save_in_background(app, session, move |monitors| {
+        let monitor = monitors.get(index).ok_or("The monitor is gone")?;
+        let image = capture::crop(&monitor.image, selection)?;
+        let source = CaptureSource::Region {
+            monitor: monitor.name.clone(),
+            x: monitor.x + selection.x as i32,
+            y: monitor.y + selection.y as i32,
+        };
+        Ok((image, source))
+    });
+}
+
+/// Saves the whole monitor under the pointer.
+///
+/// The key press arrives at the overlay that has keyboard focus, which is not always the
+/// one under the pointer (moving the mouse to another monitor doesn't move focus), so the
+/// monitor is picked from the cursor position. The calling overlay is the fallback.
+#[tauri::command]
+pub fn overlay_confirm_monitor(window: WebviewWindow, session_id: u64) {
+    let Some(calling_index) = overlay_index(window.label()) else { return };
+    let app = window.app_handle().clone();
+    let cursor = app.cursor_position().ok();
+    let Some(session) = finish_session(&app, session_id) else { return };
+    save_in_background(app, session, move |monitors| {
+        let under_cursor = cursor.and_then(|c| {
+            monitors.iter().position(|m| {
+                let b = m.bounds();
+                (b.x as f64..b.x as f64 + b.width as f64).contains(&c.x)
+                    && (b.y as f64..b.y as f64 + b.height as f64).contains(&c.y)
+            })
+        });
+        let monitor = monitors.get(under_cursor.unwrap_or(calling_index)).ok_or("The monitor is gone")?;
+        Ok((monitor.image.clone(), CaptureSource::Monitor { name: monitor.name.clone() }))
+    });
+}
+
+/// Saves every monitor stitched into one image, laid out as they sit on the desktop.
+#[tauri::command]
+pub fn overlay_confirm_all(app: AppHandle, session_id: u64) {
+    let Some(session) = finish_session(&app, session_id) else { return };
+    save_in_background(app, session, |monitors| {
+        let desktop = capture::desktop_bounds(monitors).ok_or("No monitors")?;
+        let image = capture::compose(monitors, desktop)?;
+        Ok((image, CaptureSource::AllMonitors { monitors: monitors.len() as u32 }))
     });
 }
 

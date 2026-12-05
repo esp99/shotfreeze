@@ -219,6 +219,8 @@ fn main() {
             overlay::overlay_session,
             overlay::overlay_ready,
             overlay::overlay_confirm,
+            overlay::overlay_confirm_monitor,
+            overlay::overlay_confirm_all,
             overlay::overlay_cancel,
             load_edits,
             save_edits,
