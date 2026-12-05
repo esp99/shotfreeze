@@ -1,11 +1,11 @@
 ---
 id: TASK-26
 title: Esc steps back from an adjustable selection
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-05T19:57:10Z'
-updated_date: '2026-12-05T20:31:02Z'
+updated_date: '2026-12-05T20:37:12Z'
 labels:
   - capture
 milestone: m-1
@@ -24,10 +24,10 @@ Owner request after trying TASK-4: Esc currently cancels the whole capture at an
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 With an adjustable selection (after Shift-release or Shift-click), Esc removes the selection and returns to the initial state with the same frozen image, hover highlight and crosshair
-- [ ] #2 With no selection, Esc closes the overlay without saving, as before
-- [ ] #3 Esc while dragging a selection drops the drag and returns to the initial state
-- [ ] #4 The overlay hint text and README describe the new Esc behaviour
+- [x] #1 With an adjustable selection (after Shift-release or Shift-click), Esc removes the selection and returns to the initial state with the same frozen image, hover highlight and crosshair
+- [x] #2 With no selection, Esc closes the overlay without saving, as before
+- [x] #3 Esc while dragging a selection drops the drag and returns to the initial state
+- [x] #4 The overlay hint text and README describe the new Esc behaviour
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -43,4 +43,12 @@ Owner request after trying TASK-4: Esc currently cancels the whole capture at an
 
 <!-- SECTION:NOTES:BEGIN -->
 Implemented in da070f6 (with the TASK-4 Tab removal). npm run build clean. Live check pending: the owner will try it in the app.
+
+Owner tested in the running app (2026-12-05, merged dev build) and reported that Esc works as intended. Hint text ('Enter to capture · Esc to select again') and README updated in da070f6 / 677c0da.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Esc and right-click in the capture overlay now step back: a selection being dragged or adjusted is dropped and the user chooses again on the same frozen screen; with nothing selected the overlay closes without saving. Works when keyboard focus sits on another monitor's overlay (overlays track which one holds the selection and forward the step-back). Owner tested and accepted.
+<!-- SECTION:FINAL_SUMMARY:END -->

@@ -94,8 +94,8 @@ backlog task list --plain
 
 ## Handoff
 
-- Done: TASK-4 (region overlay; owner accepted, Enter only), TASK-5 (window capture), TASK-8 (library), TASK-9 (editor foundation).
-- Merged into main, waiting on the live check in the app: TASK-10 (crop), TASK-11 (shapes), TASK-12 (text, callouts, steps), TASK-13 (blur, pixelate, highlight), TASK-14 (copy and export), TASK-23 (image loaded in CORS mode so canvases stay readable), TASK-26 (Esc steps back; the owner will try it). They were built in parallel by agents in worktrees and pass `npm test` (101), `npm run build`, `cargo test` (23), and `cargo build`; nothing in them has run in the app yet. Each task's notes hold its live checklist.
+- Done: TASK-4 (region overlay; owner accepted, Enter only), TASK-26 (Esc steps back; owner tested), TASK-5 (window capture), TASK-8 (library), TASK-9 (editor foundation).
+- Merged into main, waiting on the live check in the app: TASK-10 (crop), TASK-11 (shapes), TASK-12 (text, callouts, steps), TASK-13 (blur, pixelate, highlight), TASK-14 (copy and export), TASK-23 (image loaded in CORS mode so canvases stay readable). They were built in parallel by agents in worktrees and pass `npm test` (101), `npm run build`, `cargo test` (23), and `cargo build`; nothing in them has run in the app yet. Each task's notes hold its live checklist.
 - TASK-6 (full-screen) has F and A verified; its AC #3 and TASK-19 need a monitor at 150%. The owner allowed changing one monitor's scaling for that.
 - Verified on Windows 11 in `tauri dev`, on both monitors at 100% scaling: DISPLAY4 (primary, at 0,0) and DISPLAY1 (at -1920,0). Region, monitor, window, control, spanning-window, and maximised-window captures match a GDI grab pixel for pixel. The all-monitors capture stitches correctly; the only differences were live screen content.
 - Scaled displays are untested for everything (TASK-19).
