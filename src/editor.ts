@@ -41,6 +41,7 @@ import {
   sanitizeStyle,
   serializeEdits,
 } from './editor/model.ts';
+import { canvasToPng, renderEditedImage } from './editor/export.ts';
 import { drawAnnotations } from './editor/render.ts';
 import {
   type Size,
@@ -75,6 +76,8 @@ const zoomFitButton = element<HTMLButtonElement>('#zoom-fit');
 const zoomActualButton = element<HTMLButtonElement>('#zoom-actual');
 const zoomLabel = element<HTMLSpanElement>('#zoom-level');
 const saveStatus = element<HTMLSpanElement>('#save-status');
+const copyButton = element<HTMLButtonElement>('#copy-image');
+const exportButton = element<HTMLButtonElement>('#export-png');
 
 /** Size of the selection handles, in CSS pixels. */
 const HANDLE_SIZE = 8;
@@ -317,6 +320,67 @@ function changeStyle(change: Partial<Style>, final: boolean) {
   }
 }
 
+// ---- Copy and export ----
+
+/** Set while a copy or export runs, so a held-down shortcut doesn't start several. */
+let exporting = false;
+
+/** Shows the outcome of a copy or export where the save state is normally shown. */
+function showExportStatus(message: string, failed = false) {
+  saveStatus.classList.toggle('failed', failed);
+  saveStatus.textContent = message;
+}
+
+/**
+ * Flattens the original and the annotations as the editor shows them into PNG bytes at
+ * the original's resolution. Only reads the editor's state: nothing is saved, so
+ * edits.json and original.png are left alone.
+ */
+async function editedImagePng(): Promise<Uint8Array> {
+  if (!image) throw new Error('The capture has not loaded yet');
+  // TASK-10 (crop) passes the document's crop box as the third argument.
+  return canvasToPng(renderEditedImage(image, currentDocument().annotations));
+}
+
+/** Runs a copy or export with its button disabled and reports the result. */
+async function runExport(action: () => Promise<string | null>, failurePrefix: string) {
+  if (exporting || !image || gesture) return;
+  exporting = true;
+  copyButton.disabled = exportButton.disabled = true;
+  try {
+    const message = await action();
+    if (message) showExportStatus(message);
+  } catch (error) {
+    showExportStatus(`${failurePrefix}: ${String(error)}`, true);
+  } finally {
+    exporting = false;
+    copyButton.disabled = exportButton.disabled = false;
+  }
+}
+
+function copyImage() {
+  void runExport(async () => {
+    showExportStatus('Copying…');
+    // A Uint8Array as the argument is sent as the raw request body, not as JSON.
+    await invoke('copy_png_to_clipboard', await editedImagePng());
+    return 'Copied to the clipboard';
+  }, 'Could not copy');
+}
+
+function exportImage() {
+  void runExport(async () => {
+    showExportStatus('Exporting…');
+    const png = await editedImagePng();
+    // Rust shows the save dialog, so the page never handles file paths itself.
+    const path = await invoke<string | null>('export_png', png, { headers: { 'capture-id': captureId } });
+    if (path === null) {
+      showExportStatus('Export cancelled');
+      return null;
+    }
+    return `Exported to ${path}`;
+  }, 'Could not export');
+}
+
 // ---- Zoom and pan ----
 
 function fitToWindow() {
@@ -524,7 +588,7 @@ canvas.addEventListener(
 
 window.addEventListener('keydown', (event) => {
   const target = event.target as HTMLElement;
-  if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement) return;
+  if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement || target.isContentEditable) return;
   const ctrl = event.ctrlKey || event.metaKey;
   const key = event.key.toLowerCase();
   let handled = true;
@@ -534,6 +598,8 @@ window.addEventListener('keydown', (event) => {
   else if (ctrl && key === '1') actualSize();
   else if (ctrl && (key === '=' || key === '+')) zoomStep(1);
   else if (ctrl && key === '-') zoomStep(-1);
+  else if (ctrl && key === 'c' && !event.shiftKey) copyImage();
+  else if (ctrl && key === 's' && !event.shiftKey) exportImage();
   else if (ctrl) handled = false;
   else if (key === 'delete' || key === 'backspace') deleteSelected();
   else if (key === 'escape') select(null);
@@ -577,6 +643,8 @@ zoomInButton.addEventListener('click', () => zoomStep(1));
 zoomOutButton.addEventListener('click', () => zoomStep(-1));
 zoomFitButton.addEventListener('click', fitToWindow);
 zoomActualButton.addEventListener('click', actualSize);
+copyButton.addEventListener('click', copyImage);
+exportButton.addEventListener('click', exportImage);
 
 new ResizeObserver(resizeCanvas).observe(stage);
 
