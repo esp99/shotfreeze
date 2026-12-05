@@ -29,6 +29,13 @@ export interface Style {
   color: string;
   /** Stroke width in image pixels. */
   strokeWidth: number;
+  /**
+   * Whether a closed shape (rectangle, ellipse) is filled solid with `color`, under its
+   * outline. One colour for both keeps the toolbar simple; a see-through fill is what the
+   * highlight tool is for. Only stored when true, so styles and edits.json files from
+   * before fill existed are unchanged, and kinds that cannot be filled ignore it.
+   */
+  fill?: boolean;
 }
 
 export const DEFAULT_STYLE: Style = { color: '#e5484d', strokeWidth: 4 };
@@ -38,12 +45,12 @@ export const MAX_STROKE_WIDTH = 64;
 /**
  * Annotations come in two geometric families, so later tools can reuse the same
  * selection, move, and resize behaviour:
- * - box annotations are defined by a rectangle (rectangle now; ellipse, blur,
- *   pixelate, highlight, text, and callouts later),
- * - segment annotations by two end points (arrow now; line later).
+ * - box annotations are defined by a rectangle (rectangle, ellipse; blur, pixelate,
+ *   highlight, text, and callouts later),
+ * - segment annotations by two end points (arrow, line).
  */
-export type BoxKind = 'rectangle';
-export type SegmentKind = 'arrow';
+export type BoxKind = 'rectangle' | 'ellipse';
+export type SegmentKind = 'arrow' | 'line';
 
 export interface BoxAnnotation extends Box {
   id: string;
@@ -72,11 +79,27 @@ export interface EditsFile {
   annotations: Annotation[];
 }
 
-const BOX_KINDS: readonly string[] = ['rectangle'];
-const SEGMENT_KINDS: readonly string[] = ['arrow'];
+const BOX_KINDS: readonly string[] = ['rectangle', 'ellipse'];
+const SEGMENT_KINDS: readonly string[] = ['arrow', 'line'];
+/** Closed shapes, which can be filled (see `Style.fill`). */
+const FILLABLE_KINDS: readonly string[] = ['rectangle', 'ellipse'];
 
 export function isBoxAnnotation(annotation: Annotation): annotation is BoxAnnotation {
   return BOX_KINDS.includes(annotation.kind);
+}
+
+/** Whether a kind name belongs to the box family (as opposed to the segment family). */
+export function isBoxKind(kind: string): kind is BoxKind {
+  return BOX_KINDS.includes(kind);
+}
+
+export function supportsFill(kind: string): boolean {
+  return FILLABLE_KINDS.includes(kind);
+}
+
+/** Whether the annotation is drawn filled: its style asks for it and its kind allows it. */
+export function isFilled(annotation: Annotation): boolean {
+  return annotation.style.fill === true && supportsFill(annotation.kind);
 }
 
 export function emptyDocument(): EditsDocument {
@@ -108,10 +131,14 @@ export function clampStrokeWidth(width: number): number {
 /** Accepts anything and returns a valid style, falling back to `fallback` field by field. */
 export function sanitizeStyle(value: unknown, fallback: Style = DEFAULT_STYLE): Style {
   const record = isRecord(value) ? value : {};
-  return {
+  const style: Style = {
     color: isHexColor(record.color) ? record.color.toLowerCase() : fallback.color,
     strokeWidth: isFiniteNumber(record.strokeWidth) ? clampStrokeWidth(record.strokeWidth) : fallback.strokeWidth,
   };
+  const fill = typeof record.fill === 'boolean' ? record.fill : fallback.fill === true;
+  // Leave the field out rather than writing `fill: false` (see `Style.fill`).
+  if (fill) style.fill = true;
+  return style;
 }
 
 /** Makes width and height non-negative by moving the origin, e.g. after dragging up-left. */
@@ -217,5 +244,5 @@ export function restyleAnnotation(annotation: Annotation, style: Partial<Style>)
 }
 
 export function sameStyle(a: Style, b: Style): boolean {
-  return a.color === b.color && a.strokeWidth === b.strokeWidth;
+  return a.color === b.color && a.strokeWidth === b.strokeWidth && (a.fill === true) === (b.fill === true);
 }

@@ -32,6 +32,7 @@ import {
   emptyDocument,
   findAnnotation,
   isBoxAnnotation,
+  isBoxKind,
   newAnnotationId,
   parseEdits,
   removeAnnotation,
@@ -40,6 +41,7 @@ import {
   sameStyle,
   sanitizeStyle,
   serializeEdits,
+  supportsFill,
 } from './editor/model.ts';
 import { drawAnnotations } from './editor/render.ts';
 import {
@@ -66,6 +68,7 @@ const context = canvas.getContext('2d')!;
 const toolButtons = [...document.querySelectorAll<HTMLButtonElement>('button.tool')];
 const colorInput = element<HTMLInputElement>('#style-color');
 const widthSelect = element<HTMLSelectElement>('#style-width');
+const fillCheckbox = element<HTMLInputElement>('#style-fill');
 const deleteButton = element<HTMLButtonElement>('#delete');
 const undoButton = element<HTMLButtonElement>('#undo');
 const redoButton = element<HTMLButtonElement>('#redo');
@@ -85,14 +88,15 @@ const MINIMUM_DRAW_SIZE = 4;
 const SAVE_DELAY_MS = 500;
 const CLOSE_SAVE_TIMEOUT_MS = 5000;
 
-type Tool = 'select' | 'rectangle' | 'arrow';
+type Tool = 'select' | 'rectangle' | 'ellipse' | 'arrow' | 'line';
 
-/** What the pointer is doing while a button is held down. */
+/** What the pointer is doing while a button is held down. Resizing and drawing remember
+ * the last pointer position, so pressing or releasing Shift mid-drag can redo the shape. */
 type Gesture =
   | { kind: 'pan'; last: Point }
   | { kind: 'move'; original: Annotation; start: Point }
-  | { kind: 'resize'; original: Annotation; handle: Handle }
-  | { kind: 'draw'; template: Annotation; start: Point };
+  | { kind: 'resize'; original: Annotation; handle: Handle; last?: Point }
+  | { kind: 'draw'; template: Annotation; start: Point; last?: Point };
 
 // ---- Editor state ----
 
@@ -284,8 +288,13 @@ function updateControls() {
     widthSelect.add(new Option(width, width));
   }
   widthSelect.value = width;
+  // Only closed shapes can be filled; for others the box shows the default for new shapes.
+  const selected = selectedAnnotation();
+  const canFill = !selected || supportsFill(selected.kind);
+  fillCheckbox.checked = (canFill ? style : defaultStyle).fill === true;
   colorInput.disabled = readOnly;
   widthSelect.disabled = readOnly;
+  fillCheckbox.disabled = readOnly || !canFill;
   deleteButton.disabled = readOnly || selectedId === null;
   undoButton.disabled = readOnly || !canUndo(history);
   redoButton.disabled = readOnly || !canRedo(history);
@@ -367,8 +376,33 @@ function selectedHandleAt(point: Point): Handle | undefined {
 
 function newAnnotationTemplate(kind: Exclude<Tool, 'select'>): Annotation {
   const style = { ...defaultStyle };
-  if (kind === 'rectangle') return { id: newAnnotationId(), kind, x: 0, y: 0, width: 0, height: 0, style };
+  // Lines and arrows cannot be filled, so they do not carry the fill choice.
+  if (!supportsFill(kind)) delete style.fill;
+  if (isBoxKind(kind)) return { id: newAnnotationId(), kind, x: 0, y: 0, width: 0, height: 0, style };
   return { id: newAnnotationId(), kind, start: { x: 0, y: 0 }, end: { x: 0, y: 0 }, style };
+}
+
+/**
+ * Updates the shape being resized or drawn for the pointer at `point` (image pixels).
+ * `constrain` is whether Shift is held: lines and arrows snap to 45 degrees, rectangles
+ * and ellipses become squares and circles.
+ */
+function updateShapeGesture(point: Point, constrain: boolean) {
+  if (gesture?.kind === 'resize') {
+    gesture.last = point;
+    draft = replaceAnnotation(history.present, resizeAnnotation(gesture.original, gesture.handle, point, constrain));
+  } else if (gesture?.kind === 'draw') {
+    gesture.last = point;
+    draft = addAnnotation(history.present, annotationFromDrag(gesture.template, gesture.start, point, constrain));
+  } else {
+    return;
+  }
+  requestRender();
+}
+
+/** Pressing or releasing Shift mid-drag reshapes at once, without waiting for the mouse to move. */
+function shiftChanged(held: boolean) {
+  if ((gesture?.kind === 'resize' || gesture?.kind === 'draw') && gesture.last) updateShapeGesture(gesture.last, held);
 }
 
 function startGesture(event: PointerEvent, next: Gesture) {
@@ -432,11 +466,9 @@ canvas.addEventListener('pointermove', (event) => {
       break;
     }
     case 'resize':
-      draft = replaceAnnotation(history.present, resizeAnnotation(gesture.original, gesture.handle, point));
-      break;
     case 'draw':
-      draft = addAnnotation(history.present, annotationFromDrag(gesture.template, gesture.start, point));
-      break;
+      updateShapeGesture(point, event.shiftKey);
+      return;
   }
   requestRender();
 });
@@ -540,7 +572,12 @@ window.addEventListener('keydown', (event) => {
   else if (key === 'v') setTool('select');
   else if (key === 'r') setTool('rectangle');
   else if (key === 'a') setTool('arrow');
-  else if (key === ' ') {
+  else if (key === 'l') setTool('line');
+  else if (key === 'e') setTool('ellipse');
+  else if (key === 'shift') {
+    shiftChanged(true);
+    handled = false;
+  } else if (key === ' ') {
     spaceHeld = true;
     updateCursor(null);
   } else handled = false;
@@ -548,6 +585,7 @@ window.addEventListener('keydown', (event) => {
 });
 
 window.addEventListener('keyup', (event) => {
+  if (event.key === 'Shift') shiftChanged(false);
   if (event.key === ' ') {
     spaceHeld = false;
     updateCursor(null);
@@ -569,6 +607,10 @@ colorInput.addEventListener('change', () => changeStyle({ color: colorInput.valu
 widthSelect.addEventListener('change', () => {
   changeStyle({ strokeWidth: Number(widthSelect.value) }, true);
   widthSelect.blur(); // give the keyboard shortcuts back to the canvas
+});
+fillCheckbox.addEventListener('change', () => {
+  changeStyle({ fill: fillCheckbox.checked }, true);
+  fillCheckbox.blur(); // give the keyboard shortcuts back to the canvas
 });
 deleteButton.addEventListener('click', deleteSelected);
 undoButton.addEventListener('click', undoEdit);

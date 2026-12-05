@@ -4,6 +4,8 @@ import {
   annotationAt,
   annotationFromDrag,
   arrowGeometry,
+  constrainBoxCorner,
+  constrainSegmentEnd,
   handleAt,
   hitTest,
   isTooSmall,
@@ -76,4 +78,83 @@ test('arrowheads end at the tip and the shaft stops inside the head', () => {
   assert.deepEqual(head[0], { x: 100, y: 0 });
   assert.ok(shaftEnd.x < 100 && shaftEnd.x > head[1].x);
   assert.ok(Math.abs(head[1].y + head[2].y) < 1e-9); // symmetric around the shaft
+});
+
+const ellipse: BoxAnnotation = { id: 'e', kind: 'ellipse', x: 0, y: 0, width: 200, height: 100, style };
+const line: SegmentAnnotation = { id: 'l', kind: 'line', start: { x: 0, y: 0 }, end: { x: 100, y: 100 }, style };
+
+test('ellipses are hit on their outline, not their corners or inside', () => {
+  assert.ok(hitTest(ellipse, { x: 0, y: 50 }, 3)); // left end
+  assert.ok(hitTest(ellipse, { x: 100, y: 103 }, 3)); // bottom, within reach
+  assert.ok(!hitTest(ellipse, { x: 100, y: 50 }, 3)); // centre
+  assert.ok(!hitTest(ellipse, { x: 2, y: 2 }, 3)); // bounding-box corner, outside the ellipse
+  assert.ok(!hitTest(ellipse, { x: 100, y: 112 }, 3));
+});
+
+test('filled rectangles and ellipses are hit inside too', () => {
+  const filledStyle = { ...style, fill: true };
+  assert.ok(hitTest({ ...ellipse, style: filledStyle }, { x: 100, y: 50 }, 3));
+  assert.ok(!hitTest({ ...ellipse, style: filledStyle }, { x: 2, y: 2 }, 3));
+  assert.ok(hitTest({ ...box, style: filledStyle }, { x: 200, y: 150 }, 3));
+  // Fill on a line means nothing.
+  assert.ok(!hitTest({ ...line, style: filledStyle }, { x: 80, y: 20 }, 3));
+});
+
+test('lines are hit along their length', () => {
+  assert.ok(hitTest(line, { x: 52, y: 50 }, 3));
+  assert.ok(!hitTest(line, { x: 60, y: 50 }, 3));
+});
+
+test('a tiny ellipse is still hit near its outline', () => {
+  const dot: BoxAnnotation = { ...ellipse, width: 2, height: 2 };
+  assert.ok(hitTest(dot, { x: 1, y: 1 }, 3));
+});
+
+test('Shift snaps segment ends to the nearest 45 degrees', () => {
+  const origin = { x: 10, y: 10 };
+  assert.deepEqual(constrainSegmentEnd(origin, { x: 110, y: 20 }), { x: 110, y: 10 }); // horizontal
+  assert.deepEqual(constrainSegmentEnd(origin, { x: 5, y: -90 }), { x: 10, y: -90 }); // vertical, upwards
+  const diagonal = constrainSegmentEnd(origin, { x: 110, y: 100 });
+  assert.ok(Math.abs(diagonal.x - 105) < 1e-9 && Math.abs(diagonal.y - 105) < 1e-9);
+  const upLeft = constrainSegmentEnd(origin, { x: -90, y: -80 });
+  assert.ok(Math.abs(upLeft.x - -85) < 1e-9 && Math.abs(upLeft.y - -85) < 1e-9);
+  assert.deepEqual(constrainSegmentEnd(origin, origin), origin);
+});
+
+test('Shift makes boxes square on the side of the pointer', () => {
+  assert.deepEqual(constrainBoxCorner({ x: 0, y: 0 }, { x: 30, y: 10 }), { x: 30, y: 30 });
+  assert.deepEqual(constrainBoxCorner({ x: 0, y: 0 }, { x: -5, y: 20 }), { x: -20, y: 20 });
+  assert.deepEqual(constrainBoxCorner({ x: 0, y: 0 }, { x: 0, y: -8 }), { x: 8, y: -8 });
+});
+
+test('drawing with Shift gives squares, circles, and 45-degree lines', () => {
+  const circle = annotationFromDrag(ellipse, { x: 50, y: 50 }, { x: 10, y: 40 }, true);
+  assert.deepEqual(circle, { ...ellipse, x: 10, y: 10, width: 40, height: 40 });
+  const square = annotationFromDrag(box, { x: 0, y: 0 }, { x: 30, y: 10 }, true);
+  assert.deepEqual(square, { ...box, x: 0, y: 0, width: 30, height: 30 });
+  const flat = annotationFromDrag(line, { x: 0, y: 0 }, { x: 50, y: 3 }, true);
+  assert.deepEqual(flat, { ...line, start: { x: 0, y: 0 }, end: { x: 50, y: 0 } });
+  const free = annotationFromDrag(line, { x: 0, y: 0 }, { x: 50, y: 3 });
+  assert.deepEqual(free, { ...line, start: { x: 0, y: 0 }, end: { x: 50, y: 3 } });
+});
+
+test('resizing with Shift keeps squares and 45-degree segments', () => {
+  // Corner: the opposite corner stays put.
+  assert.deepEqual(resizeAnnotation(box, 'se', { x: 400, y: 150 }, true), { ...box, width: 300, height: 300 });
+  assert.deepEqual(resizeAnnotation(box, 'nw', { x: 250, y: 0 }, true), { ...box, x: 100, y: 0, width: 200, height: 200 });
+  // Edge: the opposite edge stays, the other side follows, centred on the old middle (y 150, x 200).
+  assert.deepEqual(resizeAnnotation(box, 'e', { x: 160, y: 0 }, true), { ...box, x: 100, y: 120, width: 60, height: 60 });
+  assert.deepEqual(resizeAnnotation(box, 'n', { x: 0, y: 60 }, true), { ...box, x: 130, y: 60, width: 140, height: 140 });
+  // Segment end: snaps around the other end.
+  assert.deepEqual(resizeAnnotation(arrow, 'end', { x: 80, y: 6 }, true), { ...arrow, end: { x: 80, y: 0 } });
+  assert.deepEqual(resizeAnnotation(line, 'start', { x: 95, y: 20 }, true), { ...line, start: { x: 100, y: 20 } });
+  // Without Shift nothing is constrained.
+  assert.deepEqual(resizeAnnotation(box, 'se', { x: 400, y: 150 }), { ...box, width: 300, height: 50 });
+});
+
+test('ellipses and lines move and resize like their families', () => {
+  assert.deepEqual(moveAnnotation(ellipse, 3, 4), { ...ellipse, x: 3, y: 4 });
+  assert.deepEqual(resizeAnnotation(ellipse, 'e', { x: 50, y: 0 }), { ...ellipse, width: 50 });
+  assert.equal(handleAt(line, { x: 99, y: 101 }, 5), 'end');
+  assert.equal(handleAt(ellipse, { x: 200, y: 100 }, 5), 'se');
 });
