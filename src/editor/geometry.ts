@@ -5,8 +5,10 @@ import {
   type Annotation,
   type Box,
   type Point,
+  drawingOrder,
   isBoxAnnotation,
   isFilled,
+  isFilledBox,
   normalizeBox,
 } from './model.ts';
 
@@ -66,8 +68,8 @@ function insideEllipse(box: Box, point: Point, grow: number): boolean {
  * shapes stay easy to click at any zoom).
  *
  * Unfilled rectangles and ellipses are hit on their outline, not their inside, so a large
- * shape does not block clicks on the shapes and image beneath it. Filled ones are hit
- * anywhere on them, since their inside is what you see.
+ * shape does not block clicks on the shapes and image beneath it. Filled ones, and the
+ * kinds that always cover their area (blur, pixelate, highlight), are hit anywhere on them.
  */
 export function hitTest(annotation: Annotation, point: Point, tolerance: number): boolean {
   const reach = annotation.style.strokeWidth / 2 + tolerance;
@@ -81,6 +83,7 @@ export function hitTest(annotation: Annotation, point: Point, tolerance: number)
     const { x, y, width, height } = annotation;
     const insideOuter =
       point.x >= x - reach && point.x <= x + width + reach && point.y >= y - reach && point.y <= y + height + reach;
+    if (isFilledBox(annotation)) return insideOuter;
     const insideInner =
       point.x > x + reach && point.x < x + width - reach && point.y > y + reach && point.y < y + height - reach;
     return insideOuter && (filled || !insideInner);
@@ -88,10 +91,11 @@ export function hitTest(annotation: Annotation, point: Point, tolerance: number)
   return distanceToSegment(point, annotation.start, annotation.end) <= reach;
 }
 
-/** The topmost annotation under `point` (later annotations are drawn on top). */
+/** The topmost annotation under `point`, in the order they are drawn (see `drawingOrder`). */
 export function annotationAt(annotations: readonly Annotation[], point: Point, tolerance: number): Annotation | undefined {
-  for (let index = annotations.length - 1; index >= 0; index--) {
-    if (hitTest(annotations[index], point, tolerance)) return annotations[index];
+  const ordered = drawingOrder(annotations);
+  for (let index = ordered.length - 1; index >= 0; index--) {
+    if (hitTest(ordered[index], point, tolerance)) return ordered[index];
   }
   return undefined;
 }

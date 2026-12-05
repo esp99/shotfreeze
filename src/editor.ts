@@ -91,7 +91,7 @@ const MINIMUM_DRAW_SIZE = 4;
 const SAVE_DELAY_MS = 500;
 const CLOSE_SAVE_TIMEOUT_MS = 5000;
 
-type Tool = 'select' | 'rectangle' | 'ellipse' | 'arrow' | 'line';
+type Tool = 'select' | 'rectangle' | 'ellipse' | 'arrow' | 'line' | 'highlight' | 'blur' | 'pixelate';
 
 /** What the pointer is doing while a button is held down. Resizing and drawing remember
  * the last pointer position, so pressing or releasing Shift mid-drag can redo the shape. */
@@ -188,7 +188,8 @@ function render() {
   context.drawImage(image, 0, 0);
   context.shadowColor = 'transparent';
   context.shadowBlur = 0;
-  drawAnnotations(context, currentDocument().annotations);
+  // The original is passed along so blur and pixelate can read its pixels.
+  drawAnnotations(context, currentDocument().annotations, image);
 
   // Selection outline and handles are drawn in CSS pixels so they keep their size at any zoom.
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -640,6 +641,9 @@ window.addEventListener('keydown', (event) => {
   else if (key === 'a') setTool('arrow');
   else if (key === 'l') setTool('line');
   else if (key === 'e') setTool('ellipse');
+  else if (key === 'b') setTool('blur');
+  else if (key === 'p') setTool('pixelate');
+  else if (key === 'h') setTool('highlight');
   else if (key === 'shift') {
     shiftChanged(true);
     handled = false;

@@ -158,3 +158,20 @@ test('ellipses and lines move and resize like their families', () => {
   assert.equal(handleAt(line, { x: 99, y: 101 }, 5), 'end');
   assert.equal(handleAt(ellipse, { x: 200, y: 100 }, 5), 'se');
 });
+
+test('blur, pixelate, and highlight are hit anywhere inside their box', () => {
+  for (const kind of ['blur', 'pixelate', 'highlight'] as const) {
+    const filled: BoxAnnotation = { ...box, id: kind, kind };
+    assert.ok(hitTest(filled, { x: 200, y: 150 }, 3), kind);
+    assert.ok(hitTest(filled, { x: 98, y: 150 }, 3), kind);
+    assert.ok(!hitTest(filled, { x: 50, y: 150 }, 3), kind);
+  }
+});
+
+test('blur and pixelate sit below other annotations for hit testing too', () => {
+  const blurBox: BoxAnnotation = { ...box, id: 'blur', kind: 'blur' };
+  const crossing: SegmentAnnotation = { ...arrow, id: 'arrow', start: { x: 150, y: 150 }, end: { x: 250, y: 150 } };
+  // The blur was added last, but the arrow is drawn on top of it, so the arrow wins.
+  assert.equal(annotationAt([crossing, blurBox], { x: 200, y: 150 }, 2)?.id, 'arrow');
+  assert.equal(annotationAt([crossing, blurBox], { x: 200, y: 180 }, 2)?.id, 'blur');
+});
