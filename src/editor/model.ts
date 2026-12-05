@@ -64,12 +64,17 @@ export type Annotation = BoxAnnotation | SegmentAnnotation;
 /** The edits of one capture, as kept in memory and in undo history. */
 export interface EditsDocument {
   annotations: Annotation[];
+  /** The part of the original that is shown and exported, in image pixels (TASK-10).
+   * Absent means no crop. Cropping never changes the original or the annotations. */
+  crop?: Box;
 }
 
 /** What edits.json contains. */
 export interface EditsFile {
   version: number;
   annotations: Annotation[];
+  /** Optional, so files from before cropping existed still load (format version 1). */
+  crop?: Box;
 }
 
 const BOX_KINDS: readonly string[] = ['rectangle'];
@@ -122,6 +127,16 @@ export function normalizeBox(box: Box): Box {
     width: Math.abs(box.width),
     height: Math.abs(box.height),
   };
+}
+
+/** Reads a saved crop rectangle, or returns undefined if it is missing or unusable.
+ * It is clamped to the image later, once the image size is known (see crop.ts). */
+function parseCrop(value: unknown): Box | undefined {
+  if (!isRecord(value)) return undefined;
+  const { x, y, width, height } = value;
+  if (![x, y, width, height].every(isFiniteNumber)) return undefined;
+  const box = normalizeBox({ x: x as number, y: y as number, width: width as number, height: height as number });
+  return box.width > 0 && box.height > 0 ? box : undefined;
 }
 
 /** Turns one saved annotation back into an object, or returns null if it is unusable. */
@@ -183,29 +198,35 @@ export function parseEdits(raw: unknown): ParseResult {
     seenIds.add(annotation.id);
     annotations.push(annotation);
   }
-  return { ok: true, document: { annotations }, skipped: list.length - annotations.length };
+  const crop = parseCrop(raw.crop);
+  const document: EditsDocument = crop ? { annotations, crop } : { annotations };
+  return { ok: true, document, skipped: list.length - annotations.length };
 }
 
 /** Produces the edits.json contents for a document. */
 export function serializeEdits(document: EditsDocument): EditsFile {
-  return { version: EDITS_VERSION, annotations: structuredClone(document.annotations) };
+  const file: EditsFile = { version: EDITS_VERSION, annotations: structuredClone(document.annotations) };
+  if (document.crop) file.crop = { ...document.crop };
+  return file;
 }
 
 // ---- Document operations. Each returns a new document and leaves the input untouched,
-// which is what makes undo history a simple list of snapshots. ----
+// which is what makes undo history a simple list of snapshots. `...document` carries the
+// other fields (such as the crop) over unchanged. ----
 
 export function addAnnotation(document: EditsDocument, annotation: Annotation): EditsDocument {
-  return { annotations: [...document.annotations, annotation] };
+  return { ...document, annotations: [...document.annotations, annotation] };
 }
 
 export function replaceAnnotation(document: EditsDocument, annotation: Annotation): EditsDocument {
   return {
+    ...document,
     annotations: document.annotations.map((existing) => (existing.id === annotation.id ? annotation : existing)),
   };
 }
 
 export function removeAnnotation(document: EditsDocument, id: string): EditsDocument {
-  return { annotations: document.annotations.filter((annotation) => annotation.id !== id) };
+  return { ...document, annotations: document.annotations.filter((annotation) => annotation.id !== id) };
 }
 
 export function findAnnotation(document: EditsDocument, id: string | null): Annotation | undefined {
@@ -218,4 +239,11 @@ export function restyleAnnotation(annotation: Annotation, style: Partial<Style>)
 
 export function sameStyle(a: Style, b: Style): boolean {
   return a.color === b.color && a.strokeWidth === b.strokeWidth;
+}
+
+/** The document with a new crop, or with no crop when `crop` is undefined. The annotations
+ * are shared, not changed: they keep their original-image coordinates. */
+export function setCrop(document: EditsDocument, crop: Box | undefined): EditsDocument {
+  const { crop: _previous, ...rest } = document;
+  return crop ? { ...rest, crop: { ...crop } } : rest;
 }

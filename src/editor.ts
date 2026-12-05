@@ -10,6 +10,19 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { type CaptureMetadata, describeSource } from './captures';
 import { AutoSaver, type SaveState } from './editor/autosave.ts';
 import {
+  clampCrop,
+  containsPoint,
+  cropFromDrag,
+  cropHandleAt,
+  cropHandlePositions,
+  effectiveCrop,
+  fullImageBox,
+  moveCrop,
+  resizeCrop,
+  sameBox,
+} from './editor/crop.ts';
+import {
+  type BoxHandle,
   type Handle,
   annotationAt,
   annotationBounds,
@@ -23,6 +36,7 @@ import {
 import { type History, canRedo, canUndo, commit, createHistory, redo, undo } from './editor/history.ts';
 import {
   type Annotation,
+  type Box,
   DEFAULT_STYLE,
   type EditsDocument,
   type EditsFile,
@@ -40,17 +54,18 @@ import {
   sameStyle,
   sanitizeStyle,
   serializeEdits,
+  setCrop,
 } from './editor/model.ts';
 import { drawAnnotations } from './editor/render.ts';
 import {
   type Size,
   type Viewport,
-  fitViewport,
+  fitViewportToRegion,
   imageToScreen,
   panBy,
   screenToImage,
   steppedZoom,
-  viewportAtZoom,
+  viewportAtZoomOnRegion,
   zoomAt,
   zoomLevel,
 } from './editor/viewport.ts';
@@ -67,6 +82,8 @@ const toolButtons = [...document.querySelectorAll<HTMLButtonElement>('button.too
 const colorInput = element<HTMLInputElement>('#style-color');
 const widthSelect = element<HTMLSelectElement>('#style-width');
 const deleteButton = element<HTMLButtonElement>('#delete');
+const resetCropButton = element<HTMLButtonElement>('#reset-crop');
+const cropHint = element<HTMLSpanElement>('#crop-hint');
 const undoButton = element<HTMLButtonElement>('#undo');
 const redoButton = element<HTMLButtonElement>('#redo');
 const zoomOutButton = element<HTMLButtonElement>('#zoom-out');
@@ -85,14 +102,21 @@ const MINIMUM_DRAW_SIZE = 4;
 const SAVE_DELAY_MS = 500;
 const CLOSE_SAVE_TIMEOUT_MS = 5000;
 
-type Tool = 'select' | 'rectangle' | 'arrow';
+type Tool = 'select' | 'rectangle' | 'arrow' | 'crop';
+/** Tools that draw a new annotation. */
+type DrawingTool = Exclude<Tool, 'select' | 'crop'>;
 
 /** What the pointer is doing while a button is held down. */
 type Gesture =
   | { kind: 'pan'; last: Point }
   | { kind: 'move'; original: Annotation; start: Point }
   | { kind: 'resize'; original: Annotation; handle: Handle }
-  | { kind: 'draw'; template: Annotation; start: Point };
+  | { kind: 'draw'; template: Annotation; start: Point }
+  // Crop tool gestures. `original` is the crop rectangle when the drag began, restored
+  // if the drag is cancelled.
+  | { kind: 'crop-resize'; original: Box; handle: BoxHandle }
+  | { kind: 'crop-move'; original: Box; start: Point }
+  | { kind: 'crop-draw'; original: Box; start: Point };
 
 // ---- Editor state ----
 
@@ -104,6 +128,12 @@ let history: History<EditsDocument> = createHistory(emptyDocument());
 let draft: EditsDocument | null = null;
 let selectedId: string | null = null;
 let tool: Tool = 'select';
+/**
+ * The crop rectangle being adjusted while the Crop tool is active (image pixels), or null
+ * otherwise. It becomes an edit (one undo step) only when the crop is applied: by
+ * pressing Enter, double-clicking, or switching to another tool. Esc throws it away.
+ */
+let cropEdit: Box | null = null;
 /** Style for new annotations, remembered in settings.json between sessions. */
 let defaultStyle: Style = DEFAULT_STYLE;
 let viewport: Viewport = { scale: 1, offsetX: 0, offsetY: 0 };
@@ -124,6 +154,11 @@ const saver = new AutoSaver<EditsFile>({
 const currentDocument = () => draft ?? history.present;
 const selectedAnnotation = () => findAnnotation(currentDocument(), selectedId);
 const pixelRatio = () => window.devicePixelRatio || 1;
+/** The applied crop, or the whole image when there is none. */
+const appliedCrop = () => effectiveCrop(imageSize, currentDocument().crop);
+/** What Fit and 100% centre on: the whole image while cropping (so the crop can grow),
+ * otherwise the cropped area. */
+const focusRegion = () => (tool === 'crop' ? fullImageBox(imageSize) : appliedCrop());
 
 function showError(error: unknown) {
   errorMessage.hidden = false;
@@ -157,7 +192,7 @@ function resizeCanvas() {
     canvas.width = width;
     canvas.height = height;
   }
-  if (fitMode) viewport = fitViewport(imageSize, viewSize(), ratio);
+  if (fitMode) viewport = fitViewportToRegion(focusRegion(), viewSize(), ratio);
   requestRender();
 }
 
@@ -176,17 +211,31 @@ function render() {
   // Smooth when shrinking; show crisp, square pixels from 100% upwards.
   context.imageSmoothingEnabled = scale < 1;
   context.imageSmoothingQuality = 'high';
+
+  // Outside the Crop tool only the cropped area is shown, exactly as it will be exported.
+  // While cropping, the whole image is shown and the outside is darkened afterwards.
+  const visible = tool === 'crop' ? fullImageBox(imageSize) : appliedCrop();
+  context.save();
   context.shadowColor = 'rgba(0, 0, 0, 0.25)';
   context.shadowBlur = 6 * ratio;
+  context.fillStyle = '#fff';
+  context.fillRect(visible.x, visible.y, visible.width, visible.height);
+  context.restore();
+  context.save();
+  // Everything drawn until `restore()` is cut off at the visible rectangle.
+  context.beginPath();
+  context.rect(visible.x, visible.y, visible.width, visible.height);
+  context.clip();
   context.drawImage(image, 0, 0);
-  context.shadowColor = 'transparent';
-  context.shadowBlur = 0;
   drawAnnotations(context, currentDocument().annotations);
+  context.restore();
 
-  // Selection outline and handles are drawn in CSS pixels so they keep their size at any zoom.
+  // Selection outline, handles, and the crop frame are drawn in CSS pixels so they keep
+  // their size at any zoom.
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
   const selected = selectedAnnotation();
   if (selected) drawSelection(selected);
+  if (tool === 'crop' && cropEdit) drawCropFrame(cropEdit);
 
   zoomLabel.textContent = `${Math.round(zoomLevel(viewport, ratio) * 100)}%`;
 }
@@ -213,6 +262,49 @@ function drawSelection(annotation: Annotation) {
   context.restore();
 }
 
+/** Darkens the image outside the crop rectangle and draws its frame, handles, and size. */
+function drawCropFrame(crop: Box) {
+  const imageTopLeft = imageToScreen(viewport, { x: 0, y: 0 });
+  const imageBottomRight = imageToScreen(viewport, { x: imageSize.width, y: imageSize.height });
+  const topLeft = imageToScreen(viewport, crop);
+  const bottomRight = imageToScreen(viewport, { x: crop.x + crop.width, y: crop.y + crop.height });
+  const width = bottomRight.x - topLeft.x;
+  const height = bottomRight.y - topLeft.y;
+  context.save();
+  // Two rectangles filled with the even-odd rule paint the image minus the crop: a frame.
+  context.beginPath();
+  context.rect(imageTopLeft.x, imageTopLeft.y, imageBottomRight.x - imageTopLeft.x, imageBottomRight.y - imageTopLeft.y);
+  context.rect(topLeft.x, topLeft.y, width, height);
+  context.fillStyle = 'rgba(0, 0, 0, 0.55)';
+  context.fill('evenodd');
+
+  context.lineWidth = 1;
+  context.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+  context.strokeRect(topLeft.x - 0.5, topLeft.y - 0.5, width + 1, height + 1);
+  context.strokeStyle = '#fff';
+  context.strokeRect(topLeft.x + 0.5, topLeft.y + 0.5, Math.max(0, width - 1), Math.max(0, height - 1));
+
+  for (const { point } of cropHandlePositions(crop)) {
+    const { x, y } = imageToScreen(viewport, point);
+    context.fillStyle = '#fff';
+    context.strokeStyle = '#0969da';
+    context.fillRect(x - HANDLE_SIZE / 2, y - HANDLE_SIZE / 2, HANDLE_SIZE, HANDLE_SIZE);
+    context.strokeRect(x - HANDLE_SIZE / 2 + 0.5, y - HANDLE_SIZE / 2 + 0.5, HANDLE_SIZE - 1, HANDLE_SIZE - 1);
+  }
+
+  // The crop's size in image pixels, which is also the exported size.
+  const label = `${crop.width} × ${crop.height}`;
+  context.font = '12px "Segoe UI", system-ui, sans-serif';
+  const labelWidth = context.measureText(label).width + 10;
+  const labelY = topLeft.y >= 24 ? topLeft.y - 22 : topLeft.y + 6;
+  context.fillStyle = 'rgba(0, 0, 0, 0.7)';
+  context.fillRect(topLeft.x, labelY, labelWidth, 18);
+  context.fillStyle = '#fff';
+  context.textBaseline = 'middle';
+  context.fillText(label, topLeft.x + 5, labelY + 9);
+  context.restore();
+}
+
 // ---- Edits and history ----
 
 /** Records a finished edit as one undo step and saves it. */
@@ -230,6 +322,9 @@ function commitEdit(next: EditsDocument) {
 /** Called whenever the committed document changes (edit, undo, or redo). */
 function documentChanged() {
   if (selectedId !== null && !findAnnotation(history.present, selectedId)) selectedId = null;
+  // Undo and redo can change the crop while the Crop tool is open; show the new one.
+  if (tool === 'crop' && !gesture) cropEdit = appliedCrop();
+  if (fitMode) viewport = fitViewportToRegion(focusRegion(), viewSize(), pixelRatio());
   if (!readOnly) saver.schedule(serializeEdits(history.present));
   updateControls();
   requestRender();
@@ -265,10 +360,50 @@ function select(id: string | null) {
 // ---- Toolbar ----
 
 function setTool(next: Tool) {
-  if (readOnly && next !== 'select') return;
+  if (gesture || (readOnly && next !== 'select')) return;
+  const leavingCrop = tool === 'crop' && next !== 'crop';
+  const enteringCrop = tool !== 'crop' && next === 'crop';
+  // Switching away from the Crop tool applies the crop being adjusted.
+  if (leavingCrop) applyCrop();
+  if (enteringCrop) {
+    if (draft) commitEdit(draft);
+    select(null);
+    cropEdit = appliedCrop();
+  }
   tool = next;
+  if (leavingCrop) cropEdit = null;
+  if (leavingCrop || enteringCrop) {
+    // The view switches between the whole image (cropping) and the cropped area.
+    if (fitMode) viewport = fitViewportToRegion(focusRegion(), viewSize(), pixelRatio());
+    requestRender();
+  }
   updateControls();
   updateCursor(null);
+}
+
+/** Records the crop being adjusted as one undo step. A crop covering the whole image
+ * removes the crop. Annotations are left exactly where they are. */
+function applyCrop() {
+  if (!cropEdit || readOnly) return;
+  const next = clampCrop(cropEdit, imageSize);
+  // Unchanged (also when the saved crop is merely written differently): no undo step.
+  if (sameBox(next ?? fullImageBox(imageSize), appliedCrop())) return;
+  commitEdit(setCrop(history.present, next));
+}
+
+/** Esc in the Crop tool: forget the adjustments and go back to Select. */
+function cancelCrop() {
+  if (gesture) return;
+  cropEdit = null;
+  setTool('select');
+}
+
+/** The Reset crop button: removes the crop (one undo step). The original was never cut. */
+function resetCrop() {
+  if (gesture || readOnly || !history.present.crop) return;
+  commitEdit(setCrop(history.present, undefined));
+  if (tool === 'crop') cropEdit = fullImageBox(imageSize);
+  requestRender();
 }
 
 /** Shows the selected annotation's style, or the style for new annotations. */
@@ -287,6 +422,8 @@ function updateControls() {
   colorInput.disabled = readOnly;
   widthSelect.disabled = readOnly;
   deleteButton.disabled = readOnly || selectedId === null;
+  resetCropButton.disabled = readOnly || !history.present.crop;
+  cropHint.hidden = tool !== 'crop';
   undoButton.disabled = readOnly || !canUndo(history);
   redoButton.disabled = readOnly || !canRedo(history);
 }
@@ -321,13 +458,13 @@ function changeStyle(change: Partial<Style>, final: boolean) {
 
 function fitToWindow() {
   fitMode = true;
-  viewport = fitViewport(imageSize, viewSize(), pixelRatio());
+  viewport = fitViewportToRegion(focusRegion(), viewSize(), pixelRatio());
   requestRender();
 }
 
 function actualSize() {
   fitMode = false;
-  viewport = viewportAtZoom(imageSize, viewSize(), pixelRatio(), 1);
+  viewport = viewportAtZoomOnRegion(focusRegion(), viewSize(), pixelRatio(), 1);
   requestRender();
 }
 
@@ -365,7 +502,23 @@ function selectedHandleAt(point: Point): Handle | undefined {
   return selected ? handleAt(selected, point, toImageDistance(HANDLE_SIZE / 2 + 2)) : undefined;
 }
 
-function newAnnotationTemplate(kind: Exclude<Tool, 'select'>): Annotation {
+/** The annotation under the pointer. Annotations hidden by the crop cannot be picked. */
+function visibleAnnotationAt(point: Point): Annotation | undefined {
+  if (!containsPoint(appliedCrop(), point)) return undefined;
+  return annotationAt(history.present.annotations, point, toImageDistance(CLICK_TOLERANCE));
+}
+
+/** The crop handle under the pointer while the Crop tool is active. */
+function cropHandleUnder(point: Point): BoxHandle | undefined {
+  return cropEdit ? cropHandleAt(cropEdit, point, toImageDistance(HANDLE_SIZE / 2 + 2)) : undefined;
+}
+
+/** Whether pressing at `point` would move the crop rectangle (rather than draw a new one). */
+function canMoveCropAt(point: Point): boolean {
+  return cropEdit !== null && containsPoint(cropEdit, point) && !sameBox(cropEdit, fullImageBox(imageSize));
+}
+
+function newAnnotationTemplate(kind: DrawingTool): Annotation {
   const style = { ...defaultStyle };
   if (kind === 'rectangle') return { id: newAnnotationId(), kind, x: 0, y: 0, width: 0, height: 0, style };
   return { id: newAnnotationId(), kind, start: { x: 0, y: 0 }, end: { x: 0, y: 0 }, style };
@@ -391,6 +544,14 @@ canvas.addEventListener('pointerdown', (event) => {
   if (event.button !== 0) return;
 
   const point = imagePoint(event);
+  if (tool === 'crop') {
+    if (!cropEdit) return;
+    const cropHandle = cropHandleUnder(point);
+    if (cropHandle) startGesture(event, { kind: 'crop-resize', original: cropEdit, handle: cropHandle });
+    else if (canMoveCropAt(point)) startGesture(event, { kind: 'crop-move', original: cropEdit, start: point });
+    else startGesture(event, { kind: 'crop-draw', original: cropEdit, start: point });
+    return;
+  }
   const handle = selectedHandleAt(point);
   const selected = selectedAnnotation();
   if (handle && selected) {
@@ -402,7 +563,7 @@ canvas.addEventListener('pointerdown', (event) => {
     startGesture(event, { kind: 'draw', template: newAnnotationTemplate(tool), start: point });
     return;
   }
-  const hit = annotationAt(history.present.annotations, point, toImageDistance(CLICK_TOLERANCE));
+  const hit = visibleAnnotationAt(point);
   if (hit) {
     select(hit.id);
     startGesture(event, { kind: 'move', original: hit, start: point });
@@ -437,6 +598,18 @@ canvas.addEventListener('pointermove', (event) => {
     case 'draw':
       draft = addAnnotation(history.present, annotationFromDrag(gesture.template, gesture.start, point));
       break;
+    case 'crop-resize':
+      cropEdit = resizeCrop(gesture.original, gesture.handle, point, imageSize);
+      break;
+    case 'crop-move':
+      cropEdit = moveCrop(gesture.original, point.x - gesture.start.x, point.y - gesture.start.y, imageSize);
+      break;
+    case 'crop-draw': {
+      // A press without a real drag keeps the current crop rectangle.
+      const dragged = Math.hypot(point.x - gesture.start.x, point.y - gesture.start.y) >= toImageDistance(MINIMUM_DRAW_SIZE);
+      cropEdit = dragged ? cropFromDrag(gesture.start, point, imageSize) : gesture.original;
+      break;
+    }
   }
   requestRender();
 });
@@ -447,7 +620,10 @@ function endGesture(event: PointerEvent, cancelled: boolean) {
   gesture = null;
   if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
 
-  if (cancelled || !draft) {
+  if (finished.kind === 'crop-resize' || finished.kind === 'crop-move' || finished.kind === 'crop-draw') {
+    // The crop rectangle stays adjustable until it is applied (see applyCrop).
+    if (cancelled) cropEdit = finished.original;
+  } else if (cancelled || !draft) {
     draft = null;
   } else if (finished.kind === 'draw') {
     const drawn = findAnnotation(draft, finished.template.id);
@@ -466,6 +642,10 @@ function endGesture(event: PointerEvent, cancelled: boolean) {
 
 canvas.addEventListener('pointerup', (event) => endGesture(event, false));
 canvas.addEventListener('pointercancel', (event) => endGesture(event, true));
+// Double-clicking while cropping applies the crop, like Enter.
+canvas.addEventListener('dblclick', () => {
+  if (tool === 'crop' && !gesture) setTool('select');
+});
 // Stop the middle button from starting the browser's auto-scroll.
 canvas.addEventListener('mousedown', (event) => {
   if (event.button === 1) event.preventDefault();
@@ -487,14 +667,33 @@ const RESIZE_CURSORS: Record<string, string> = {
 function updateCursor(event: PointerEvent | null) {
   let cursor = tool === 'select' ? 'default' : 'crosshair';
   if (gesture) {
-    cursor = gesture.kind === 'pan' ? 'grabbing' : gesture.kind === 'resize' ? RESIZE_CURSORS[gesture.handle] : gesture.kind === 'move' ? 'move' : 'crosshair';
+    switch (gesture.kind) {
+      case 'pan':
+        cursor = 'grabbing';
+        break;
+      case 'resize':
+      case 'crop-resize':
+        cursor = RESIZE_CURSORS[gesture.handle];
+        break;
+      case 'move':
+      case 'crop-move':
+        cursor = 'move';
+        break;
+      default:
+        cursor = 'crosshair';
+    }
   } else if (spaceHeld || readOnly) {
     cursor = 'grab';
+  } else if (event && image && tool === 'crop') {
+    const point = imagePoint(event);
+    const handle = cropHandleUnder(point);
+    if (handle) cursor = RESIZE_CURSORS[handle];
+    else if (canMoveCropAt(point)) cursor = 'move';
   } else if (event && image) {
     const point = imagePoint(event);
     const handle = selectedHandleAt(point);
     if (handle) cursor = RESIZE_CURSORS[handle];
-    else if (tool === 'select' && annotationAt(history.present.annotations, point, toImageDistance(CLICK_TOLERANCE))) cursor = 'move';
+    else if (tool === 'select' && visibleAnnotationAt(point)) cursor = 'move';
   }
   canvas.style.cursor = cursor;
 }
@@ -536,10 +735,15 @@ window.addEventListener('keydown', (event) => {
   else if (ctrl && key === '-') zoomStep(-1);
   else if (ctrl) handled = false;
   else if (key === 'delete' || key === 'backspace') deleteSelected();
+  else if (key === 'escape' && tool === 'crop') cancelCrop();
   else if (key === 'escape') select(null);
+  // Enter applies the crop. Handling it here (and preventing the default below) also
+  // stops Enter from clicking a toolbar button that still has the focus.
+  else if (key === 'enter' && tool === 'crop') setTool('select');
   else if (key === 'v') setTool('select');
   else if (key === 'r') setTool('rectangle');
   else if (key === 'a') setTool('arrow');
+  else if (key === 'c') setTool('crop');
   else if (key === ' ') {
     spaceHeld = true;
     updateCursor(null);
@@ -571,6 +775,7 @@ widthSelect.addEventListener('change', () => {
   widthSelect.blur(); // give the keyboard shortcuts back to the canvas
 });
 deleteButton.addEventListener('click', deleteSelected);
+resetCropButton.addEventListener('click', resetCrop);
 undoButton.addEventListener('click', undoEdit);
 redoButton.addEventListener('click', redoEdit);
 zoomInButton.addEventListener('click', () => zoomStep(1));
@@ -603,6 +808,8 @@ const timeout = (ms: number) =>
 // handler and then closes the window, unless the handler calls `preventDefault()`.
 void getCurrentWindow().onCloseRequested(async (event) => {
   if (draft && !gesture) commitEdit(draft);
+  // Closing while cropping keeps the crop as shown, like switching tools does.
+  if (tool === 'crop' && !gesture) applyCrop();
   try {
     await Promise.race([saver.flush(), timeout(CLOSE_SAVE_TIMEOUT_MS)]);
   } catch (error) {

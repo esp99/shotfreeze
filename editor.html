@@ -13,6 +13,10 @@
         <button type="button" class="tool" data-tool="arrow" title="Arrow (A)">Arrow</button>
       </div>
       <div class="group">
+        <button type="button" class="tool" data-tool="crop" title="Crop: drag the handles or draw a new area; Enter applies, Esc cancels (C)">Crop</button>
+        <button type="button" id="reset-crop" title="Remove the crop and show the whole image again">Reset crop</button>
+      </div>
+      <div class="group">
         <label title="Colour"><input id="style-color" type="color" /></label>
         <label class="hint" title="Stroke width in image pixels">
           Width
@@ -48,6 +52,7 @@
       <span id="capture-title"></span>
       <span id="capture-details" class="hint"></span>
       <span class="spacer"></span>
+      <span id="crop-hint" class="hint" hidden>Drag the handles, move the area, or draw a new one · Enter or double-click applies · Esc cancels</span>
       <span class="hint">Scroll to pan · Ctrl+scroll to zoom · Space+drag or middle-drag to pan</span>
     </div>
     <p id="editor-error" class="error" hidden></p>

@@ -5,7 +5,7 @@
 // `scale` is CSS pixels per image pixel. On a display scaled to 150%, one CSS pixel is
 // 1.5 device pixels, so "100%" (one image pixel per device pixel) is scale = 1 / 1.5.
 
-import type { Point } from './model.ts';
+import type { Box, Point } from './model.ts';
 
 export interface Viewport {
   scale: number;
@@ -88,4 +88,28 @@ export function steppedZoom(current: number, direction: 1 | -1): number {
 
 export function panBy(viewport: Viewport, dx: number, dy: number): Viewport {
   return { ...viewport, offsetX: viewport.offsetX + dx, offsetY: viewport.offsetY + dy };
+}
+
+/**
+ * Like `fitViewport`, but fits one rectangle of the image (in image pixels), e.g. the
+ * cropped area, and centres it in the view. The rest of the image lies outside it.
+ */
+export function fitViewportToRegion(region: Box, view: Size, devicePixelRatio: number, margin = 16): Viewport {
+  const fitted = fitViewport(region, view, devicePixelRatio, margin);
+  return shiftToRegion(fitted, region);
+}
+
+/** Like `viewportAtZoom`, but centres a rectangle of the image instead of the whole image. */
+export function viewportAtZoomOnRegion(region: Box, view: Size, devicePixelRatio: number, zoom: number): Viewport {
+  return shiftToRegion(viewportAtZoom(region, view, devicePixelRatio, zoom), region);
+}
+
+/** A viewport computed for an image of the region's size, moved so the region's
+ * top-left corner (rather than the image's) lands where that image's corner would. */
+function shiftToRegion(viewport: Viewport, region: Box): Viewport {
+  return {
+    scale: viewport.scale,
+    offsetX: Math.round(viewport.offsetX - region.x * viewport.scale),
+    offsetY: Math.round(viewport.offsetY - region.y * viewport.scale),
+  };
 }
