@@ -4,6 +4,7 @@ title: Editor foundation with non-destructive edits
 status: To Do
 assignee: []
 created_date: '2026-12-05T07:48:18Z'
+updated_date: '2026-12-05T10:57:26Z'
 labels:
   - editor
 milestone: m-2
@@ -28,3 +29,9 @@ Every annotation tool builds on this. Annotations must stay editable after closi
 - [ ] #4 Closing and reopening a capture restores all annotations as editable objects
 - [ ] #5 Colour and stroke width choices persist between sessions
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+From TASK-8: the editor window (src/editor.ts, editor.html?id=<capture id>, opened by the open_capture command in src-tauri/src/editor.rs) already loads the original and edits.json; it only shows how many annotations were saved. AC #4 here covers drawing those saved annotations as editable objects on reopen.
+<!-- SECTION:NOTES:END -->

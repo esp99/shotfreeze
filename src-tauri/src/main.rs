@@ -2,8 +2,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod capture;
+mod editor;
 mod hotkey;
 mod library;
+mod overlay;
+mod protocol;
 mod settings;
 mod tray;
 
@@ -12,6 +15,7 @@ use library::{CaptureLibrary, CaptureMetadata};
 use settings::{Settings, SettingsFile};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_global_shortcut::ShortcutState;
 
 /// Shared state that Tauri hands to commands and event handlers.
@@ -31,25 +35,10 @@ pub fn show_main_window(app: &AppHandle) {
     }
 }
 
-/// Takes a capture and stores it in the library. Runs on a background thread so the
-/// hotkey and tray stay responsive while the image is encoded.
+/// The single entry point for the hotkey, the tray, and the window button: freezes the
+/// screens and opens the selection overlay. The overlay saves the result to the library.
 pub fn start_capture(app: &AppHandle) {
-    let app = app.clone();
-    std::thread::spawn(move || {
-        let result = capture::capture_monitor_under_cursor(&app).and_then(|captured| {
-            let state = app.state::<AppState>();
-            state.library.save_capture(&captured.image, captured.source)
-        });
-        match result {
-            Ok(metadata) => {
-                let _ = app.emit("library-changed", &metadata.id);
-            }
-            Err(error) => {
-                eprintln!("Capture failed: {error}");
-                let _ = app.emit("capture-failed", error);
-            }
-        }
-    });
+    overlay::start_capture(app);
 }
 
 // ---- Commands the front end can call with `invoke("name", args)` ----
@@ -64,6 +53,46 @@ fn delete_capture(app: AppHandle, state: State<AppState>, id: String) -> Result<
     state.library.delete_capture(&id)?;
     let _ = app.emit("library-changed", &id);
     Ok(())
+}
+
+/// Puts a capture's original image on the clipboard. `async` keeps the PNG decoding off
+/// the main thread, so the window stays responsive.
+#[tauri::command]
+async fn copy_capture_to_clipboard(app: AppHandle, id: String) -> Result<(), String> {
+    let path = app.state::<AppState>().library.original_path(&id)?;
+    let image = image::open(path)
+        .map_err(|e| format!("Could not read the capture: {e}"))?
+        .to_rgba8();
+    let (width, height) = image.dimensions();
+    let clipboard_image = tauri::image::Image::new_owned(image.into_raw(), width, height);
+    app.clipboard()
+        .write_image(&clipboard_image)
+        .map_err(|e| format!("Could not copy to the clipboard: {e}"))
+}
+
+/// Opens Explorer with the capture's image selected.
+#[tauri::command]
+fn reveal_capture(state: State<AppState>, id: String) -> Result<(), String> {
+    let path = state.library.original_path(&id)?;
+    // `CommandExt::raw_arg` passes the argument exactly as written. Explorer expects
+    // `/select,"<path>"` as one argument, which normal argument quoting would break.
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new("explorer.exe")
+        .raw_arg(format!("/select,\"{}\"", path.display()))
+        .spawn()
+        .map_err(|e| format!("Could not open Explorer: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+fn get_capture(state: State<AppState>, id: String) -> Result<CaptureMetadata, String> {
+    state.library.get_capture(&id)
+}
+
+/// Base URL of the `snapshot` protocol, so the pages don't hard-code it.
+#[tauri::command]
+fn snapshot_protocol_url() -> String {
+    protocol::url("")
 }
 
 #[tauri::command]
@@ -122,6 +151,7 @@ fn main() {
             show_main_window(app);
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
@@ -132,8 +162,20 @@ fn main() {
                 })
                 .build(),
         )
+        // Answers `http://snapshot.localhost/...` requests from the pages (see protocol.rs).
+        // Each request is handled on its own thread, because reading a large PNG would
+        // otherwise hold up the window's other requests.
+        .register_asynchronous_uri_scheme_protocol(protocol::SCHEME, |context, request, responder| {
+            let app = context.app_handle().clone();
+            std::thread::spawn(move || responder.respond(protocol::handle(&app, &request)));
+        })
         .setup(|app| {
-            let library_root = app.path().app_local_data_dir()?.join("library");
+            // SNAPSHOT_MANAGER_LIBRARY points the app at another library folder, e.g. a
+            // test library with hundreds of generated captures under `.operator/`.
+            let library_root = match std::env::var_os("SNAPSHOT_MANAGER_LIBRARY") {
+                Some(folder) => std::path::PathBuf::from(folder),
+                None => app.path().app_local_data_dir()?.join("library"),
+            };
             let settings_file = SettingsFile::new(&app.path().app_config_dir()?);
             let settings = settings_file.load();
             let hotkey_text = settings.capture_hotkey.clone();
@@ -144,23 +186,38 @@ fn main() {
                 settings: Mutex::new(settings),
                 hotkey_status: Mutex::new(HotkeyStatus::default()),
             });
+            app.manage(overlay::OverlayState::default());
 
             tray::create_tray(app)?;
             hotkey::apply_capture_hotkey(app.handle(), &hotkey_text);
+            overlay::warm_up(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
             // Closing the main window only hides it; the app keeps running in the tray.
+            // Closing an overlay (Alt+F4) cancels the capture; the overlay is kept for reuse.
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" {
                     api.prevent_close();
                     let _ = window.hide();
+                } else if overlay::is_overlay(window.label()) {
+                    api.prevent_close();
+                    overlay::cancel(window.app_handle());
                 }
             }
         })
         .invoke_handler(tauri::generate_handler![
             list_captures,
+            get_capture,
             delete_capture,
+            copy_capture_to_clipboard,
+            reveal_capture,
+            snapshot_protocol_url,
+            editor::open_capture,
+            overlay::overlay_session,
+            overlay::overlay_ready,
+            overlay::overlay_confirm,
+            overlay::overlay_cancel,
             load_edits,
             save_edits,
             library_folder,

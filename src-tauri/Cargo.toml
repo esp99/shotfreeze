@@ -12,6 +12,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-clipboard-manager = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = "2"
@@ -21,3 +22,8 @@ xcap = "0.9"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"
+
+# Optimise dependencies even in debug builds. PNG encoding and screen capture are
+# many times slower unoptimised, which would make `tauri dev` feel sluggish.
+[profile.dev.package."*"]
+opt-level = 3

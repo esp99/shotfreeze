@@ -7,6 +7,7 @@
 //!   20261205-143012-1a2b3c4d/
 //!     original.png    the untouched capture, written once and never modified
 //!     metadata.json   time, size, and source of the capture
+//!     thumbnail.png   small preview for the library view, rebuilt from the original if missing
 //!     edits.json      editor annotations (only exists once the capture has been edited)
 //! ```
 //!
@@ -23,6 +24,10 @@ use std::path::{Path, PathBuf};
 const ORIGINAL_FILE: &str = "original.png";
 const METADATA_FILE: &str = "metadata.json";
 const EDITS_FILE: &str = "edits.json";
+const THUMBNAIL_FILE: &str = "thumbnail.png";
+/// Longest side of a library thumbnail, in pixels. About twice the size a card shows,
+/// so thumbnails stay sharp on scaled displays.
+const THUMBNAIL_MAX_SIDE: u32 = 480;
 /// Suffix for folders that are still being written. Leftovers from a crash are ignored.
 const PARTIAL_SUFFIX: &str = ".partial";
 
@@ -34,6 +39,9 @@ const PARTIAL_SUFFIX: &str = ".partial";
 pub enum CaptureSource {
     Monitor { name: String },
     Window { title: String },
+    /// A region selected in the overlay. `x` and `y` are its top-left corner in
+    /// physical desktop pixels, so captures from the same spot can be compared.
+    Region { monitor: String, x: i32, y: i32 },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -82,6 +90,9 @@ impl CaptureLibrary {
             image
                 .save_with_format(partial_dir.join(ORIGINAL_FILE), image::ImageFormat::Png)
                 .map_err(|e| format!("Could not encode PNG: {e}"))?;
+            make_thumbnail(image)
+                .save_with_format(partial_dir.join(THUMBNAIL_FILE), image::ImageFormat::Png)
+                .map_err(|e| format!("Could not encode thumbnail: {e}"))?;
             let json = serde_json::to_vec_pretty(&metadata).map_err(|e| e.to_string())?;
             fs::write(partial_dir.join(METADATA_FILE), json).map_err(|e| e.to_string())?;
             fs::rename(&partial_dir, &final_dir).map_err(|e| e.to_string())
@@ -109,16 +120,31 @@ impl CaptureLibrary {
         Ok(captures)
     }
 
-    // `allow(dead_code)`: not called by the app yet; the library view and editor
-    // (TASK-8, TASK-9) will use these to open a single capture.
-    #[allow(dead_code)]
     pub fn get_capture(&self, id: &str) -> Result<CaptureMetadata, String> {
         read_metadata(&self.capture_dir(id)?)
     }
 
-    #[allow(dead_code)]
     pub fn original_path(&self, id: &str) -> Result<PathBuf, String> {
         Ok(self.capture_dir(id)?.join(ORIGINAL_FILE))
+    }
+
+    /// Returns the capture's thumbnail, creating it from the original first if it is
+    /// missing (for captures saved before thumbnails existed, or if it was deleted).
+    pub fn thumbnail_path(&self, id: &str) -> Result<PathBuf, String> {
+        let dir = self.capture_dir(id)?;
+        let path = dir.join(THUMBNAIL_FILE);
+        if path.is_file() {
+            return Ok(path);
+        }
+        let original = image::open(dir.join(ORIGINAL_FILE))
+            .map_err(|e| format!("Could not read the original image: {e}"))?
+            .to_rgba8();
+        let mut png = Vec::new();
+        make_thumbnail(&original)
+            .write_to(&mut io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .map_err(|e| format!("Could not encode thumbnail: {e}"))?;
+        write_file_atomically(&path, &png).map_err(|e| format!("Could not save thumbnail: {e}"))?;
+        Ok(path)
     }
 
     /// Returns the saved edits, or `None` if the capture has never been edited.
@@ -165,6 +191,22 @@ impl CaptureLibrary {
 fn new_capture_id(captured_at: DateTime<Local>) -> String {
     let random = uuid::Uuid::new_v4().simple().to_string();
     format!("{}-{}", captured_at.format("%Y%m%d-%H%M%S"), &random[..8])
+}
+
+/// Scales an image down so its longest side is at most `THUMBNAIL_MAX_SIDE`, keeping
+/// its proportions. Small images are kept at their own size.
+fn make_thumbnail(image: &RgbaImage) -> RgbaImage {
+    let (width, height) = image.dimensions();
+    let longest = width.max(height);
+    if longest <= THUMBNAIL_MAX_SIDE {
+        return image.clone();
+    }
+    let scale = THUMBNAIL_MAX_SIDE as f64 / longest as f64;
+    let new_width = ((width as f64 * scale).round() as u32).max(1);
+    let new_height = ((height as f64 * scale).round() as u32).max(1);
+    // `thumbnail` averages the source pixels behind each output pixel: fast, and it keeps
+    // thin lines and text readable better than plain sampling would.
+    image::imageops::thumbnail(image, new_width, new_height)
 }
 
 fn read_metadata(dir: &Path) -> Result<CaptureMetadata, String> {
@@ -252,6 +294,40 @@ mod tests {
         assert!(!temp.path().join(&saved.id).exists());
         assert!(library.list_captures().unwrap().is_empty());
         assert!(library.get_capture(&saved.id).is_err());
+    }
+
+    #[test]
+    fn thumbnails_are_saved_with_the_capture_and_rebuilt_when_missing() {
+        let temp = tempfile::tempdir().unwrap();
+        let library = CaptureLibrary::open(temp.path().to_path_buf()).unwrap();
+        let wide = RgbaImage::from_pixel(1920, 1080, image::Rgba([10, 20, 30, 255]));
+        let saved = library.save_capture(&wide, monitor_source()).unwrap();
+
+        let path = library.thumbnail_path(&saved.id).unwrap();
+        let thumbnail = image::open(&path).unwrap().to_rgba8();
+        assert_eq!(thumbnail.dimensions(), (THUMBNAIL_MAX_SIDE, 270));
+
+        fs::remove_file(&path).unwrap();
+        let rebuilt = image::open(library.thumbnail_path(&saved.id).unwrap()).unwrap().to_rgba8();
+        assert_eq!(rebuilt, thumbnail);
+    }
+
+    #[test]
+    fn small_captures_keep_their_size_as_thumbnail() {
+        let temp = tempfile::tempdir().unwrap();
+        let library = CaptureLibrary::open(temp.path().to_path_buf()).unwrap();
+        let saved = library.save_capture(&test_image(), monitor_source()).unwrap();
+        let thumbnail = image::open(library.thumbnail_path(&saved.id).unwrap()).unwrap().to_rgba8();
+        assert_eq!(thumbnail, test_image());
+    }
+
+    #[test]
+    fn region_source_round_trips_through_metadata() {
+        let temp = tempfile::tempdir().unwrap();
+        let library = CaptureLibrary::open(temp.path().to_path_buf()).unwrap();
+        let source = CaptureSource::Region { monitor: r"\\.\DISPLAY1".into(), x: -1500, y: 40 };
+        let saved = library.save_capture(&test_image(), source.clone()).unwrap();
+        assert_eq!(library.get_capture(&saved.id).unwrap().source, source);
     }
 
     #[test]

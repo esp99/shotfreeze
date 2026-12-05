@@ -1,0 +1,321 @@
+//! The frozen-screen overlay.
+//!
+//! Flow of one capture:
+//!
+//! 1. `start_capture` freezes every monitor (`capture::freeze_all_monitors`) and stores
+//!    the frames in a `CaptureSession`.
+//! 2. One borderless, always-on-top window per monitor (`overlay-0`, `overlay-1`, ...)
+//!    is placed exactly over that monitor. The windows are kept hidden between captures
+//!    and reused, so the overlay appears quickly.
+//! 3. Each overlay page (`src/overlay.ts`) asks for its frame with `overlay_session`,
+//!    downloads the pixels from the `snapshot` protocol, draws them, and calls
+//!    `overlay_ready`. Once every overlay is ready they are all shown together.
+//! 4. The user selects a region. `overlay_confirm` cuts it out of the frozen frame and
+//!    saves it to the library; `overlay_cancel` (Esc) throws the frames away.
+//!
+//! Every overlay page gets the same window size as its monitor in physical pixels, so
+//! its canvas can map one canvas pixel to one captured pixel on any display scaling.
+
+use crate::capture::{self, FrozenMonitor, PixelRect};
+use crate::library::CaptureSource;
+use crate::AppState;
+use serde::Serialize;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+};
+
+const OVERLAY_LABEL_PREFIX: &str = "overlay-";
+/// If the overlays have not all drawn their frames by then, the capture is abandoned so
+/// a broken overlay can never block the hotkey for good.
+const READY_TIMEOUT: Duration = Duration::from_secs(10);
+
+struct CaptureSession {
+    id: u64,
+    monitors: Vec<FrozenMonitor>,
+    /// One flag per monitor: has that overlay drawn its frame yet?
+    ready: Vec<bool>,
+    shown: bool,
+}
+
+/// Overlay bookkeeping, registered with `app.manage` next to `AppState`.
+#[derive(Default)]
+pub struct OverlayState {
+    /// True from the moment a capture starts until its overlays close. A second hotkey
+    /// press during that time is ignored. `AtomicBool` can be flipped from any thread
+    /// without a lock.
+    active: AtomicBool,
+    next_session_id: AtomicU64,
+    session: Mutex<Option<CaptureSession>>,
+}
+
+/// What an overlay page needs to draw its monitor.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverlayFrame {
+    session_id: u64,
+    /// Size of the frozen frame in physical pixels. The page's window has this size too.
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    /// Raw RGBA pixels, row by row, served by `protocol.rs`.
+    frame_url: String,
+}
+
+/// Starts a capture: freezes the screens and opens the overlays. Runs on a background
+/// thread so the hotkey handler and tray menu return immediately.
+pub fn start_capture(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let state = app.state::<OverlayState>();
+        // `compare_exchange` sets `active` to true only if it was false, in one step,
+        // so two quick hotkey presses can't both start a capture.
+        if state
+            .active
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return;
+        }
+        if let Err(error) = open_overlays(&app) {
+            end_session(&app);
+            report_failure(&app, error);
+        }
+    });
+}
+
+fn open_overlays(app: &AppHandle) -> Result<(), String> {
+    let state = app.state::<OverlayState>();
+    let monitors = capture::freeze_all_monitors()?;
+    let session_id = state.next_session_id.fetch_add(1, Ordering::SeqCst) + 1;
+    let bounds: Vec<_> = monitors
+        .iter()
+        .map(|m| (PhysicalPosition::new(m.x, m.y), PhysicalSize::new(m.width(), m.height())))
+        .collect();
+
+    *state.session.lock().unwrap() = Some(CaptureSession {
+        id: session_id,
+        ready: vec![false; monitors.len()],
+        monitors,
+        shown: false,
+    });
+
+    for (index, (position, size)) in bounds.iter().enumerate() {
+        let window = overlay_window(app, index)?;
+        // Move first, then resize: moving onto a monitor with a different scaling makes
+        // Windows rescale the window, and the resize afterwards undoes that.
+        window.set_position(*position).map_err(|e| e.to_string())?;
+        window.set_size(*size).map_err(|e| e.to_string())?;
+    }
+    close_overlays_from(app, bounds.len());
+
+    // Overlays that are already loaded pick up the new session from this event; a
+    // freshly created overlay asks for it as soon as its page loads.
+    let _ = app.emit("overlay-session", session_id);
+    watch_for_stuck_overlays(app, session_id);
+    Ok(())
+}
+
+/// Returns the hidden overlay window for a monitor, creating it if needed.
+fn overlay_window(app: &AppHandle, index: usize) -> Result<WebviewWindow, String> {
+    let label = format!("{OVERLAY_LABEL_PREFIX}{index}");
+    if let Some(window) = app.get_webview_window(&label) {
+        return Ok(window);
+    }
+    WebviewWindowBuilder::new(app, &label, WebviewUrl::App("overlay.html".into()))
+        .title("Snapshot Manager capture")
+        .decorations(false)
+        .resizable(false)
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .visible(false)
+        .build()
+        .map_err(|e| format!("Could not open the capture overlay: {e}"))
+}
+
+/// Creates the overlay windows ahead of the first capture, so the first hotkey press
+/// doesn't wait for the pages to load.
+pub fn warm_up(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let count = xcap::Monitor::all().map(|m| m.len()).unwrap_or(1);
+        for index in 0..count {
+            if let Err(error) = overlay_window(&app, index) {
+                eprintln!("{error}");
+            }
+        }
+    });
+}
+
+/// Closes overlays for monitors that no longer exist (index `first` and above).
+fn close_overlays_from(app: &AppHandle, first: usize) {
+    for (label, window) in app.webview_windows() {
+        if overlay_index(&label).is_some_and(|index| index >= first) {
+            let _ = window.destroy();
+        }
+    }
+}
+
+fn overlay_index(label: &str) -> Option<usize> {
+    label.strip_prefix(OVERLAY_LABEL_PREFIX)?.parse().ok()
+}
+
+pub fn is_overlay(label: &str) -> bool {
+    overlay_index(label).is_some()
+}
+
+fn watch_for_stuck_overlays(app: &AppHandle, session_id: u64) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(READY_TIMEOUT);
+        let stuck = {
+            let session = app.state::<OverlayState>().inner().session.lock().unwrap();
+            session.as_ref().is_some_and(|s| s.id == session_id && !s.shown)
+        };
+        if stuck {
+            end_session(&app);
+            report_failure(&app, "The capture overlay did not open in time.".to_string());
+        }
+    });
+}
+
+/// Hides the overlays, drops the frozen frames, and allows the next capture.
+fn end_session(app: &AppHandle) {
+    let state = app.state::<OverlayState>();
+    state.session.lock().unwrap().take();
+    for (label, window) in app.webview_windows() {
+        if is_overlay(&label) {
+            let _ = window.hide();
+        }
+    }
+    state.active.store(false, Ordering::SeqCst);
+}
+
+/// Ends the capture without saving, e.g. when an overlay is closed with Alt+F4.
+pub fn cancel(app: &AppHandle) {
+    if app.state::<OverlayState>().active.load(Ordering::SeqCst) {
+        end_session(app);
+    }
+}
+
+fn report_failure(app: &AppHandle, error: String) {
+    eprintln!("Capture failed: {error}");
+    let _ = app.emit("capture-failed", error);
+}
+
+/// Copies one frozen frame's raw RGBA pixels, for the `snapshot` protocol.
+pub fn frame_pixels(app: &AppHandle, session_id: u64, index: usize) -> Option<Vec<u8>> {
+    let session = app.state::<OverlayState>().inner().session.lock().unwrap();
+    let session = session.as_ref().filter(|s| s.id == session_id)?;
+    Some(session.monitors.get(index)?.image.as_raw().clone())
+}
+
+// ---- Commands called by the overlay page ----
+
+/// Tells an overlay which frame to draw, or `None` when no capture is in progress.
+#[tauri::command]
+pub fn overlay_session(window: WebviewWindow) -> Option<OverlayFrame> {
+    let index = overlay_index(window.label())?;
+    let session = window.state::<OverlayState>().inner().session.lock().unwrap();
+    let session = session.as_ref()?;
+    let monitor = session.monitors.get(index)?;
+    Some(OverlayFrame {
+        session_id: session.id,
+        width: monitor.width(),
+        height: monitor.height(),
+        scale_factor: monitor.scale_factor,
+        frame_url: crate::protocol::url(&format!("frame/{}/{index}", session.id)),
+    })
+}
+
+/// Called once an overlay has drawn its frame. When the last one is ready, all overlays
+/// are shown at once and the one under the pointer gets keyboard focus.
+#[tauri::command]
+pub fn overlay_ready(window: WebviewWindow, session_id: u64) {
+    let Some(index) = overlay_index(window.label()) else { return };
+    let app = window.app_handle();
+    let monitor_bounds = {
+        let mut session = app.state::<OverlayState>().inner().session.lock().unwrap();
+        // `let ... else` bails out of the function when the pattern doesn't match.
+        let Some(session) = session.as_mut().filter(|s| s.id == session_id) else { return };
+        if let Some(flag) = session.ready.get_mut(index) {
+            *flag = true;
+        }
+        if session.shown || session.ready.contains(&false) {
+            return;
+        }
+        session.shown = true;
+        session
+            .monitors
+            .iter()
+            .map(|m| (m.x, m.y, m.width() as i32, m.height() as i32))
+            .collect::<Vec<_>>()
+    };
+
+    let cursor = app.cursor_position().ok();
+    let mut overlay_under_cursor = None;
+    // Show every overlay first and focus afterwards: showing a window can activate it,
+    // which would steal focus from an overlay focused earlier in the loop.
+    for (index, (x, y, width, height)) in monitor_bounds.into_iter().enumerate() {
+        let Some(overlay) = app.get_webview_window(&format!("{OVERLAY_LABEL_PREFIX}{index}")) else {
+            continue;
+        };
+        let _ = overlay.show();
+        let under_cursor = cursor.is_some_and(|c| {
+            (x as f64..(x + width) as f64).contains(&c.x) && (y as f64..(y + height) as f64).contains(&c.y)
+        });
+        if under_cursor {
+            overlay_under_cursor = Some(overlay);
+        }
+    }
+    eprintln!("Overlay shown; cursor at {cursor:?}");
+    if let Some(overlay) = overlay_under_cursor {
+        let _ = overlay.set_focus();
+    }
+}
+
+/// Saves the selected region of this overlay's monitor and closes the overlays.
+#[tauri::command]
+pub fn overlay_confirm(window: WebviewWindow, session_id: u64, selection: PixelRect) {
+    let Some(index) = overlay_index(window.label()) else { return };
+    let app = window.app_handle().clone();
+    let session = {
+        let mut slot = app.state::<OverlayState>().inner().session.lock().unwrap();
+        if slot.as_ref().map(|s| s.id) != Some(session_id) {
+            return;
+        }
+        slot.take()
+    };
+    // Hide the overlays right away; encoding the PNG happens in the background.
+    end_session(&app);
+
+    let Some(monitor) = session.and_then(|s| s.monitors.into_iter().nth(index)) else { return };
+    std::thread::spawn(move || {
+        let result = capture::crop(&monitor.image, selection).and_then(|image| {
+            let source = CaptureSource::Region {
+                monitor: monitor.name.clone(),
+                x: monitor.x + selection.x as i32,
+                y: monitor.y + selection.y as i32,
+            };
+            app.state::<AppState>().library.save_capture(&image, source)
+        });
+        match result {
+            Ok(metadata) => {
+                let _ = app.emit("library-changed", &metadata.id);
+            }
+            Err(error) => report_failure(&app, error),
+        }
+    });
+}
+
+#[tauri::command]
+pub fn overlay_cancel(app: AppHandle, session_id: u64) {
+    let current = app.state::<OverlayState>().inner().session.lock().unwrap().as_ref().map(|s| s.id);
+    if current == Some(session_id) {
+        end_session(&app);
+    }
+}

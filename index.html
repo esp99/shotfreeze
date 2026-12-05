@@ -9,25 +9,29 @@
   <body>
     <main id="app">
       <header>
-        <h1>Snapshot Manager</h1>
-        <button id="capture-now" type="button">New capture</button>
+        <h1>Library <span id="capture-count" class="hint"></span></h1>
+        <div class="header-actions">
+          <button id="toggle-settings" type="button" aria-expanded="false">Settings</button>
+          <button id="capture-now" type="button">New capture</button>
+        </div>
       </header>
 
-      <section class="panel">
+      <section id="settings" class="panel" hidden>
         <h2>Capture hotkey</h2>
         <form id="hotkey-form">
           <input id="hotkey-input" type="text" spellcheck="false" placeholder="PrintScreen or Ctrl+Shift+S" />
           <button type="submit">Save</button>
         </form>
         <p id="hotkey-status" class="hint"></p>
+        <p class="hint">Captures are stored in <code id="library-folder"></code></p>
       </section>
 
-      <section class="panel">
-        <h2>Captures <span id="capture-count" class="hint"></span></h2>
-        <p class="hint">Stored in <code id="library-folder"></code></p>
-        <p id="capture-error" class="error" hidden></p>
-        <ul id="capture-list"></ul>
-      </section>
+      <p id="hotkey-warning" class="error banner" hidden></p>
+      <p id="capture-error" class="error banner" hidden></p>
+      <p id="empty-library" class="hint empty" hidden>
+        No captures yet. Press <strong id="empty-hotkey">the capture hotkey</strong> or click New capture.
+      </p>
+      <ul id="capture-grid"></ul>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>

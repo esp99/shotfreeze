@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Capture</title>
+    <link rel="stylesheet" href="/src/editor.css" />
+  </head>
+  <body>
+    <header id="toolbar">
+      <span id="capture-title"></span>
+      <span id="capture-details" class="hint"></span>
+      <span id="edits-summary" class="hint"></span>
+      <span class="spacer"></span>
+      <label class="hint"><input id="fit-to-window" type="checkbox" checked /> Fit to window</label>
+    </header>
+    <p id="editor-error" class="error" hidden></p>
+    <div id="stage">
+      <img id="capture-image" alt="" />
+    </div>
+    <script type="module" src="/src/editor.ts"></script>
+  </body>
+</html>

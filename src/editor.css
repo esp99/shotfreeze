@@ -1,0 +1,61 @@
+:root {
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 14px;
+  color: #1f2328;
+  background: #e9ecef;
+}
+
+body {
+  margin: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+#toolbar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 14px;
+  background: #fff;
+  border-bottom: 1px solid #d8dde3;
+}
+
+#capture-title {
+  font-weight: 600;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.hint {
+  color: #59636e;
+}
+
+.error {
+  color: #b42318;
+  margin: 8px 14px;
+}
+
+#stage {
+  flex: 1;
+  overflow: auto;
+  padding: 16px;
+  display: grid;
+  place-items: center;
+}
+
+#capture-image {
+  display: block;
+  width: var(--natural-width);
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.2);
+  background: #fff;
+}
+
+#stage.fit #capture-image {
+  max-width: 100%;
+  max-height: calc(100vh - 90px);
+  width: auto;
+  object-fit: contain;
+}

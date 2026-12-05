@@ -11,7 +11,6 @@ body {
 
 #app {
   padding: 20px 28px;
-  max-width: 900px;
 }
 
 header {
@@ -82,20 +81,91 @@ button:hover {
   color: #b42318;
 }
 
-#capture-list {
+.header-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.banner {
+  margin: 0 0 12px;
+}
+
+.empty {
+  padding: 40px 0;
+  text-align: center;
+}
+
+/* Thumbnail grid: as many 220px-wide columns as fit. */
+#capture-grid {
   list-style: none;
   padding: 0;
   margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 14px;
 }
 
-#capture-list li {
+.card {
+  background: #fff;
+  border: 1px solid #d8dde3;
+  border-radius: 8px;
+  overflow: hidden;
   display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 6px 0;
-  border-top: 1px solid #eef1f4;
+  flex-direction: column;
+  /* Lets the browser skip layout and painting for cards that are scrolled away,
+     which keeps a library of hundreds of captures fast. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 250px;
 }
 
-#capture-list li span {
-  flex: 1;
+.card .thumbnail {
+  display: block;
+  box-sizing: border-box;
+  height: 150px;
+  padding: 6px;
+  border: none;
+  border-radius: 0;
+  border-bottom: 1px solid #eef1f4;
+  background: repeating-conic-gradient(#f3f4f6 0 25%, #fafbfc 0 50%) 0 0 / 16px 16px;
+}
+
+.card .thumbnail:hover,
+.card .thumbnail:focus-visible {
+  background-color: #eef1f4;
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
+}
+
+/* Fill the box and let object-fit scale the picture down inside it, keeping its shape.
+   Small captures are never scaled up beyond their own size. */
+.card .thumbnail img {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: scale-down;
+}
+
+.card-info {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px 4px;
+  font-size: 13px;
+}
+
+.card-actions {
+  display: flex;
+  gap: 6px;
+  padding: 4px 10px 10px;
+}
+
+.card-actions button {
+  padding: 3px 8px;
+  font-size: 12px;
+}
+
+.card-actions button.confirm {
+  background: #b42318;
+  border-color: #b42318;
+  color: #fff;
 }
