@@ -214,6 +214,8 @@ fn main() {
             reveal_capture,
             snapshot_protocol_url,
             editor::open_capture,
+            editor::get_editor_style,
+            editor::set_editor_style,
             overlay::overlay_session,
             overlay::overlay_ready,
             overlay::overlay_confirm,

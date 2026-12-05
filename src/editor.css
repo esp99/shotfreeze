@@ -10,15 +10,73 @@ body {
   height: 100vh;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
-#toolbar {
+#toolbar,
+#infobar {
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 8px 14px;
+  padding: 6px 12px;
   background: #fff;
   border-bottom: 1px solid #d8dde3;
+  flex-wrap: wrap;
+}
+
+#infobar {
+  padding: 4px 12px;
+  font-size: 12px;
+}
+
+.group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+button {
+  font: inherit;
+  padding: 3px 10px;
+  border: 1px solid #c9d1d9;
+  border-radius: 5px;
+  background: #f6f8fa;
+  color: inherit;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  background: #eaeef2;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+button.tool[aria-checked="true"] {
+  background: #0969da;
+  border-color: #0969da;
+  color: #fff;
+}
+
+input[type="color"] {
+  width: 32px;
+  height: 26px;
+  padding: 0 2px;
+  border: 1px solid #c9d1d9;
+  border-radius: 5px;
+  background: #fff;
+  cursor: pointer;
+}
+
+select {
+  font: inherit;
+}
+
+#zoom-level {
+  min-width: 48px;
+  text-align: center;
 }
 
 #capture-title {
@@ -33,6 +91,10 @@ body {
   color: #59636e;
 }
 
+#save-status.failed {
+  color: #b42318;
+}
+
 .error {
   color: #b42318;
   margin: 8px 14px;
@@ -40,22 +102,16 @@ body {
 
 #stage {
   flex: 1;
-  overflow: auto;
-  padding: 16px;
-  display: grid;
-  place-items: center;
+  position: relative;
+  overflow: hidden;
+  background: #d0d5db;
 }
 
-#capture-image {
-  display: block;
-  width: var(--natural-width);
-  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.2);
-  background: #fff;
-}
-
-#stage.fit #capture-image {
-  max-width: 100%;
-  max-height: calc(100vh - 90px);
-  width: auto;
-  object-fit: contain;
+/* The canvas fills the stage; its pixel size is set from script to match the display. */
+#canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
 }

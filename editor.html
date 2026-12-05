@@ -7,15 +7,52 @@
   </head>
   <body>
     <header id="toolbar">
+      <div class="group" role="radiogroup" aria-label="Tool">
+        <button type="button" class="tool" data-tool="select" title="Select, move, and resize (V)">Select</button>
+        <button type="button" class="tool" data-tool="rectangle" title="Rectangle (R)">Rectangle</button>
+        <button type="button" class="tool" data-tool="arrow" title="Arrow (A)">Arrow</button>
+      </div>
+      <div class="group">
+        <label title="Colour"><input id="style-color" type="color" /></label>
+        <label class="hint" title="Stroke width in image pixels">
+          Width
+          <select id="style-width">
+            <option value="1">1</option>
+            <option value="2">2</option>
+            <option value="3">3</option>
+            <option value="4">4</option>
+            <option value="6">6</option>
+            <option value="8">8</option>
+            <option value="12">12</option>
+            <option value="16">16</option>
+            <option value="24">24</option>
+          </select>
+        </label>
+        <button type="button" id="delete" title="Delete the selected annotation (Delete)">Delete</button>
+      </div>
+      <div class="group">
+        <button type="button" id="undo" title="Undo (Ctrl+Z)">Undo</button>
+        <button type="button" id="redo" title="Redo (Ctrl+Y)">Redo</button>
+      </div>
+      <div class="group">
+        <button type="button" id="zoom-out" title="Zoom out (Ctrl+-)">−</button>
+        <span id="zoom-level" class="hint">100%</span>
+        <button type="button" id="zoom-in" title="Zoom in (Ctrl+=)">+</button>
+        <button type="button" id="zoom-fit" title="Fit to window (Ctrl+0)">Fit</button>
+        <button type="button" id="zoom-actual" title="Actual size, one image pixel per screen pixel (Ctrl+1)">100%</button>
+      </div>
+      <span class="spacer"></span>
+      <span id="save-status" class="hint"></span>
+    </header>
+    <div id="infobar">
       <span id="capture-title"></span>
       <span id="capture-details" class="hint"></span>
-      <span id="edits-summary" class="hint"></span>
       <span class="spacer"></span>
-      <label class="hint"><input id="fit-to-window" type="checkbox" checked /> Fit to window</label>
-    </header>
+      <span class="hint">Scroll to pan · Ctrl+scroll to zoom · Space+drag or middle-drag to pan</span>
+    </div>
     <p id="editor-error" class="error" hidden></p>
     <div id="stage">
-      <img id="capture-image" alt="" />
+      <canvas id="canvas"></canvas>
     </div>
     <script type="module" src="/src/editor.ts"></script>
   </body>

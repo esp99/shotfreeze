@@ -1,11 +1,13 @@
 //! Editor windows. Each open capture gets its own window, labelled `editor-<capture id>`,
 //! so opening the same capture twice brings its existing window forward.
 //!
-//! The page itself is `editor.html` (`src/editor.ts`). For now it shows the original
-//! with its saved edits loaded; the annotation tools arrive with TASK-9.
+//! The page itself is `editor.html` (`src/editor.ts`, with the annotation model in
+//! `src/editor/`). It draws the untouched original with the capture's edits on top and
+//! saves the edits to `edits.json` through the `save_edits` command.
 
+use crate::settings::EditorStyle;
 use crate::AppState;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 const EDITOR_LABEL_PREFIX: &str = "editor-";
 
@@ -34,4 +36,24 @@ pub async fn open_capture(app: AppHandle, id: String) -> Result<(), String> {
         .build()
         .map_err(|e| format!("Could not open the editor: {e}"))?;
     Ok(())
+}
+
+/// The colour and stroke width the editor starts with: the last ones the user picked.
+#[tauri::command]
+pub fn get_editor_style(state: State<AppState>) -> EditorStyle {
+    state.settings.lock().unwrap().editor_style.clone()
+}
+
+/// Remembers the colour and stroke width picked in an editor, for every later session.
+#[tauri::command]
+pub fn set_editor_style(state: State<AppState>, style: EditorStyle) -> Result<EditorStyle, String> {
+    let style = style.validated()?;
+    // `lock()` waits for other threads to finish with the settings; the guard it returns
+    // releases the lock automatically at the end of this function.
+    let mut settings = state.settings.lock().unwrap();
+    if settings.editor_style != style {
+        settings.editor_style = style.clone();
+        state.settings_file.save(&settings)?;
+    }
+    Ok(style)
 }

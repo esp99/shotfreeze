@@ -6,7 +6,16 @@
     "lib": ["ESNext", "DOM", "DOM.Iterable"],
     "types": ["vite/client"],
     "strict": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "noEmit": true,
+    // The editor's pure modules (src/editor/) are also run directly by Node's built-in
+    // TypeScript support in `npm test`. Node needs explicit `.ts` import paths, type-only
+    // imports marked with `type`, and no TypeScript-only runtime syntax such as enums.
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true
   },
-  "include": ["src"]
+  "include": ["src"],
+  // Tests use Node's own modules (node:test), which the browser build has no types for.
+  "exclude": ["src/**/*.test.ts"]
 }

@@ -7,6 +7,10 @@ use std::path::{Path, PathBuf};
 
 pub const DEFAULT_CAPTURE_HOTKEY: &str = "PrintScreen";
 
+/// Stroke width limits for annotations, in image pixels. Must match `src/editor/model.ts`.
+pub const MIN_STROKE_WIDTH: f64 = 1.0;
+pub const MAX_STROKE_WIDTH: f64 = 64.0;
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 // `#[serde(default)]` fills in any field missing from an older settings file
 // with the value from `Default::default()`, so adding settings never breaks loading.
@@ -14,13 +18,56 @@ pub const DEFAULT_CAPTURE_HOTKEY: &str = "PrintScreen";
 pub struct Settings {
     /// Accelerator string such as "PrintScreen" or "Ctrl+Shift+S".
     pub capture_hotkey: String,
+    /// Colour and stroke width the editor uses for new annotations. Remembered so the
+    /// next editing session starts with the last choice.
+    pub editor_style: EditorStyle,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Settings {
             capture_hotkey: DEFAULT_CAPTURE_HOTKEY.to_string(),
+            editor_style: EditorStyle::default(),
         }
+    }
+}
+
+/// Annotation style chosen in the editor. Mirrors `Style` in `src/editor/model.ts`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct EditorStyle {
+    /// Colour as `#rrggbb`.
+    pub color: String,
+    /// Stroke width in image pixels.
+    pub stroke_width: f64,
+}
+
+impl Default for EditorStyle {
+    fn default() -> Self {
+        EditorStyle {
+            color: "#e5484d".to_string(),
+            stroke_width: 4.0,
+        }
+    }
+}
+
+impl EditorStyle {
+    /// Checks a style sent by the editor before it is stored: the colour must be
+    /// `#rrggbb` and the width is clamped to the supported range.
+    pub fn validated(self) -> Result<EditorStyle, String> {
+        let is_hex_colour = self.color.len() == 7
+            && self.color.starts_with('#')
+            && self.color[1..].chars().all(|c| c.is_ascii_hexdigit());
+        if !is_hex_colour {
+            return Err(format!("Not a colour: {}", self.color));
+        }
+        if !self.stroke_width.is_finite() {
+            return Err("Stroke width must be a number".to_string());
+        }
+        Ok(EditorStyle {
+            color: self.color.to_ascii_lowercase(),
+            stroke_width: self.stroke_width.clamp(MIN_STROKE_WIDTH, MAX_STROKE_WIDTH),
+        })
     }
 }
 
@@ -50,5 +97,47 @@ impl SettingsFile {
         let text = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
         crate::library::write_file_atomically(&self.path, text.as_bytes())
             .map_err(|e| format!("Could not save settings: {e}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_config_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("snapshot-manager-settings-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn settings_from_before_the_editor_get_the_default_style() {
+        let settings: Settings = serde_json::from_str(r#"{ "captureHotkey": "Ctrl+Shift+S" }"#).unwrap();
+        assert_eq!(settings.capture_hotkey, "Ctrl+Shift+S");
+        assert_eq!(settings.editor_style, EditorStyle::default());
+    }
+
+    #[test]
+    fn editor_style_survives_saving_and_loading() {
+        let dir = temp_config_dir("round-trip");
+        let file = SettingsFile::new(&dir);
+        let mut settings = file.load();
+        settings.editor_style = EditorStyle { color: "#00aaff".into(), stroke_width: 9.0 };
+        file.save(&settings).unwrap();
+
+        let text = fs::read_to_string(dir.join("settings.json")).unwrap();
+        assert!(text.contains("\"editorStyle\""), "camelCase field names: {text}");
+        assert_eq!(SettingsFile::new(&dir).load(), settings);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn editor_style_is_validated() {
+        let style = |color: &str, stroke_width: f64| EditorStyle { color: color.into(), stroke_width };
+        assert_eq!(style("#ABCDEF", 500.0).validated().unwrap(), style("#abcdef", MAX_STROKE_WIDTH));
+        assert_eq!(style("#000000", 0.0).validated().unwrap(), style("#000000", MIN_STROKE_WIDTH));
+        assert!(style("red", 4.0).validated().is_err());
+        assert!(style("#12345g", 4.0).validated().is_err());
+        assert!(style("#000000", f64::NAN).validated().is_err());
     }
 }
