@@ -9,9 +9,10 @@
 // Hovering highlights the window under the pointer (with Ctrl held, the control under it)
 // and a click captures it; Shift-click turns it into an adjustable selection instead.
 // Releasing the mouse after a drag captures right away. Holding Shift while releasing keeps the
-// selection on screen with handles for adjusting; Enter, Tab, or a double-click then
+// selection on screen with handles for adjusting; Enter or a double-click then
 // captures. F captures the whole monitor under the pointer and A all monitors as one
-// image. Esc cancels the whole capture at any point.
+// image. Esc steps back: it drops a selection being dragged or adjusted and returns to
+// choosing on the same frozen screen; with nothing selected it cancels the capture.
 import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
@@ -258,6 +259,7 @@ async function loadSession() {
   framePixels = pixels;
   mode = { kind: 'idle' };
   selection = null;
+  selectionOnAnotherOverlay = false;
   hover = null;
   pointer = null;
   screenCanvas.width = next.width;
@@ -276,6 +278,7 @@ function resetAfterCapture() {
   framePixels = null;
   mode = { kind: 'idle' };
   selection = null;
+  selectionOnAnotherOverlay = false;
   hover = null;
   pointer = null;
   loupe.hidden = true;
@@ -303,6 +306,36 @@ function captureHoveredWindow(target: HoverTarget) {
   if (!frame) return;
   invoke('overlay_confirm_window', { sessionId: frame.sessionId, window: target.window, control: target.control });
   resetAfterCapture();
+}
+
+/**
+ * True while another monitor's overlay holds a selection. Keys go to the focused
+ * overlay, which is not always the one with the selection, so Esc needs to know.
+ */
+let selectionOnAnotherOverlay = false;
+
+/** Esc and right-click: step back one level, or cancel when there is nothing to undo. */
+function stepBackOrCancel(ctrlHeld: boolean) {
+  if (selection || mode.kind !== 'idle') {
+    stepBack(ctrlHeld);
+  } else if (selectionOnAnotherOverlay) {
+    emit('overlay-step-back', windowLabel);
+  } else {
+    cancelCapture();
+  }
+}
+
+/**
+ * Drops the selection (being dragged, adjusted, moved, or resized) and returns to the
+ * initial choosing state on the same frozen frame, with the hover highlight back.
+ */
+function stepBack(ctrlHeld: boolean) {
+  selection = null;
+  mode = { kind: 'idle' };
+  screenCanvas.style.cursor = 'crosshair';
+  emit('overlay-selection-cleared', windowLabel);
+  updateHover(ctrlHeld);
+  requestRender();
 }
 
 function cancelCapture() {
@@ -486,7 +519,7 @@ function updateHint() {
       ? 'Click a window to capture it (hold Ctrl for a control) · Drag to select an area · Shift to adjust · F full screen · A all monitors · Esc to cancel'
       : mode.kind === 'drawing'
         ? ''
-        : 'Drag the edges to adjust · Enter or Tab to capture · Esc to cancel';
+        : 'Drag the edges to adjust · Enter to capture · Esc to select again';
   // Step out of the way when the pointer comes near the hint.
   hint.classList.toggle('at-bottom', pointerClient.y < 80);
 }
@@ -496,14 +529,9 @@ function updateHint() {
 screenCanvas.addEventListener('pointerdown', (event) => {
   if (!frame) return;
   if (event.button === 2) {
-    // Right-click drops the current selection, or cancels when there is none.
-    if (selection) {
-      selection = null;
-      mode = { kind: 'idle' };
-      requestRender();
-    } else {
-      cancelCapture();
-    }
+    // Right-click steps back like Esc: drops the current selection, or cancels when
+    // there is none.
+    stepBackOrCancel(event.ctrlKey);
     return;
   }
   if (event.button !== 0) return;
@@ -606,6 +634,9 @@ screenCanvas.addEventListener('pointerup', (event) => {
         } else if (target) {
           captureHoveredWindow(target);
           return;
+        } else {
+          // A click on nothing: no selection came of it, so tell the other overlays.
+          emit('overlay-selection-cleared', windowLabel);
         }
       } else if (event.shiftKey) {
         mode = { kind: 'adjusting' };
@@ -648,24 +679,32 @@ window.addEventListener('keydown', (event) => {
   if (event.key === 'Control' && !event.repeat) emit('overlay-ctrl', true);
   const plainKey = !event.ctrlKey && !event.altKey && !event.metaKey;
   if (event.key === 'Escape') {
-    cancelCapture();
+    stepBackOrCancel(event.ctrlKey);
   } else if (plainKey && event.key.toLowerCase() === 'f' && mode.kind !== 'drawing') {
     captureFullScreen('monitor');
   } else if (plainKey && event.key.toLowerCase() === 'a' && mode.kind !== 'drawing') {
     captureFullScreen('all');
-  } else if ((event.key === 'Enter' || event.key === 'Tab') && selection && mode.kind === 'adjusting') {
-    // Tab would otherwise move keyboard focus, which means nothing on the overlay.
+  } else if (event.key === 'Enter' && selection && mode.kind === 'adjusting') {
     event.preventDefault();
     confirmSelection();
   }
 });
 
 await listen<string>('overlay-selection-started', (event) => {
-  if (event.payload !== windowLabel && selection) {
+  if (event.payload === windowLabel) return;
+  selectionOnAnotherOverlay = true;
+  if (selection) {
     selection = null;
     mode = { kind: 'idle' };
     requestRender();
   }
+});
+await listen<string>('overlay-selection-cleared', (event) => {
+  if (event.payload !== windowLabel) selectionOnAnotherOverlay = false;
+});
+// Esc pressed on another overlay while the selection lives on this one.
+await listen<string>('overlay-step-back', (event) => {
+  if (event.payload !== windowLabel && (selection || mode.kind !== 'idle')) stepBack(false);
 });
 await listen<{ from: string; target: HoverTarget | null }>('overlay-hover', (event) => {
   if (event.payload.from === windowLabel) return;
