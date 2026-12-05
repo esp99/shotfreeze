@@ -1,52 +1,655 @@
 // Editor window for one capture (editor.html?id=<capture id>).
 //
-// For now it shows the untouched original and loads the capture's saved edits.
-// TASK-9 adds the canvas with zoom, pan, and editable annotation objects on top.
+// The untouched original is drawn on a canvas with the capture's annotations on top.
+// Annotations are objects (see src/editor/model.ts) kept in image-pixel coordinates, so
+// zooming, panning, and display scaling never change them. Every edit creates a new
+// document snapshot for undo, and the latest snapshot is saved to edits.json shortly
+// after each change and when the window closes. original.png is never written.
 import { invoke } from '@tauri-apps/api/core';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { type CaptureMetadata, describeSource } from './captures';
+import { AutoSaver, type SaveState } from './editor/autosave.ts';
+import {
+  type Handle,
+  annotationAt,
+  annotationBounds,
+  annotationFromDrag,
+  handleAt,
+  handlePositions,
+  isTooSmall,
+  moveAnnotation,
+  resizeAnnotation,
+} from './editor/geometry.ts';
+import { type History, canRedo, canUndo, commit, createHistory, redo, undo } from './editor/history.ts';
+import {
+  type Annotation,
+  DEFAULT_STYLE,
+  type EditsDocument,
+  type EditsFile,
+  type Point,
+  type Style,
+  addAnnotation,
+  emptyDocument,
+  findAnnotation,
+  isBoxAnnotation,
+  newAnnotationId,
+  parseEdits,
+  removeAnnotation,
+  replaceAnnotation,
+  restyleAnnotation,
+  sameStyle,
+  sanitizeStyle,
+  serializeEdits,
+} from './editor/model.ts';
+import { drawAnnotations } from './editor/render.ts';
+import {
+  type Size,
+  type Viewport,
+  fitViewport,
+  imageToScreen,
+  panBy,
+  screenToImage,
+  steppedZoom,
+  viewportAtZoom,
+  zoomAt,
+  zoomLevel,
+} from './editor/viewport.ts';
 
 const element = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 
 const title = element<HTMLSpanElement>('#capture-title');
 const details = element<HTMLSpanElement>('#capture-details');
-const editsSummary = element<HTMLSpanElement>('#edits-summary');
 const errorMessage = element<HTMLParagraphElement>('#editor-error');
-const image = element<HTMLImageElement>('#capture-image');
 const stage = element<HTMLDivElement>('#stage');
-const fitToWindow = element<HTMLInputElement>('#fit-to-window');
+const canvas = element<HTMLCanvasElement>('#canvas');
+const context = canvas.getContext('2d')!;
+const toolButtons = [...document.querySelectorAll<HTMLButtonElement>('button.tool')];
+const colorInput = element<HTMLInputElement>('#style-color');
+const widthSelect = element<HTMLSelectElement>('#style-width');
+const deleteButton = element<HTMLButtonElement>('#delete');
+const undoButton = element<HTMLButtonElement>('#undo');
+const redoButton = element<HTMLButtonElement>('#redo');
+const zoomOutButton = element<HTMLButtonElement>('#zoom-out');
+const zoomInButton = element<HTMLButtonElement>('#zoom-in');
+const zoomFitButton = element<HTMLButtonElement>('#zoom-fit');
+const zoomActualButton = element<HTMLButtonElement>('#zoom-actual');
+const zoomLabel = element<HTMLSpanElement>('#zoom-level');
+const saveStatus = element<HTMLSpanElement>('#save-status');
 
-/** Saved edits as stored in edits.json. The shape is defined by TASK-9. */
-type SavedEdits = { annotations?: unknown[] } | null;
+/** Size of the selection handles, in CSS pixels. */
+const HANDLE_SIZE = 8;
+/** Extra reach around thin shapes when clicking, in CSS pixels. */
+const CLICK_TOLERANCE = 4;
+/** Drags shorter than this (in CSS pixels) draw nothing: they were meant as clicks. */
+const MINIMUM_DRAW_SIZE = 4;
+const SAVE_DELAY_MS = 500;
+const CLOSE_SAVE_TIMEOUT_MS = 5000;
+
+type Tool = 'select' | 'rectangle' | 'arrow';
+
+/** What the pointer is doing while a button is held down. */
+type Gesture =
+  | { kind: 'pan'; last: Point }
+  | { kind: 'move'; original: Annotation; start: Point }
+  | { kind: 'resize'; original: Annotation; handle: Handle }
+  | { kind: 'draw'; template: Annotation; start: Point };
+
+// ---- Editor state ----
+
+let captureId = '';
+let image: HTMLImageElement | null = null;
+let imageSize: Size = { width: 1, height: 1 };
+let history: History<EditsDocument> = createHistory(emptyDocument());
+/** An edit in progress (dragging, picking a colour). Shown, but not yet an undo step. */
+let draft: EditsDocument | null = null;
+let selectedId: string | null = null;
+let tool: Tool = 'select';
+/** Style for new annotations, remembered in settings.json between sessions. */
+let defaultStyle: Style = DEFAULT_STYLE;
+let viewport: Viewport = { scale: 1, offsetX: 0, offsetY: 0 };
+/** While true, the view refits whenever the window changes size. Zooming or panning ends it. */
+let fitMode = true;
+let gesture: (Gesture & { pointerId: number }) | null = null;
+let spaceHeld = false;
+/** Set when the edits cannot be safely edited and saved (e.g. written by a newer version). */
+let readOnly = false;
+let renderQueued = false;
+
+const saver = new AutoSaver<EditsFile>({
+  delay: SAVE_DELAY_MS,
+  save: (edits) => invoke('save_edits', { id: captureId, edits }),
+  onStateChange: showSaveState,
+});
+
+const currentDocument = () => draft ?? history.present;
+const selectedAnnotation = () => findAnnotation(currentDocument(), selectedId);
+const pixelRatio = () => window.devicePixelRatio || 1;
 
 function showError(error: unknown) {
   errorMessage.hidden = false;
   errorMessage.textContent = String(error);
 }
 
-function applyFit() {
-  stage.classList.toggle('fit', fitToWindow.checked);
+function showSaveState(state: SaveState, error?: unknown) {
+  saveStatus.classList.toggle('failed', state === 'failed');
+  saveStatus.textContent =
+    state === 'saved' ? 'All changes saved' : state === 'failed' ? `Could not save: ${String(error)}` : 'Saving…';
 }
 
+// ---- Drawing ----
+
+function requestRender() {
+  if (renderQueued) return;
+  renderQueued = true;
+  requestAnimationFrame(() => {
+    renderQueued = false;
+    render();
+  });
+}
+
+/** Matches the canvas's pixel buffer to its on-screen size in device pixels, so the
+ * drawing stays sharp on scaled displays (one canvas pixel per screen pixel). */
+function resizeCanvas() {
+  const ratio = pixelRatio();
+  const width = Math.max(1, Math.round(stage.clientWidth * ratio));
+  const height = Math.max(1, Math.round(stage.clientHeight * ratio));
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  if (fitMode) viewport = fitViewport(imageSize, viewSize(), ratio);
+  requestRender();
+}
+
+const viewSize = (): Size => ({ width: stage.clientWidth, height: stage.clientHeight });
+
+function render() {
+  const ratio = pixelRatio();
+  context.setTransform(1, 0, 0, 1, 0, 0);
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  if (!image) return;
+
+  // Image space to device pixels. Rounding the offset to whole device pixels keeps the
+  // image's pixels aligned with the screen's at 100%, so the capture is not blurred.
+  const scale = viewport.scale * ratio;
+  context.setTransform(scale, 0, 0, scale, Math.round(viewport.offsetX * ratio), Math.round(viewport.offsetY * ratio));
+  // Smooth when shrinking; show crisp, square pixels from 100% upwards.
+  context.imageSmoothingEnabled = scale < 1;
+  context.imageSmoothingQuality = 'high';
+  context.shadowColor = 'rgba(0, 0, 0, 0.25)';
+  context.shadowBlur = 6 * ratio;
+  context.drawImage(image, 0, 0);
+  context.shadowColor = 'transparent';
+  context.shadowBlur = 0;
+  drawAnnotations(context, currentDocument().annotations);
+
+  // Selection outline and handles are drawn in CSS pixels so they keep their size at any zoom.
+  context.setTransform(ratio, 0, 0, ratio, 0, 0);
+  const selected = selectedAnnotation();
+  if (selected) drawSelection(selected);
+
+  zoomLabel.textContent = `${Math.round(zoomLevel(viewport, ratio) * 100)}%`;
+}
+
+function drawSelection(annotation: Annotation) {
+  context.save();
+  context.lineWidth = 1;
+  if (isBoxAnnotation(annotation)) {
+    const bounds = annotationBounds(annotation);
+    const topLeft = imageToScreen(viewport, bounds);
+    const bottomRight = imageToScreen(viewport, { x: bounds.x + bounds.width, y: bounds.y + bounds.height });
+    context.setLineDash([4, 3]);
+    context.strokeStyle = '#0969da';
+    context.strokeRect(topLeft.x, topLeft.y, bottomRight.x - topLeft.x, bottomRight.y - topLeft.y);
+    context.setLineDash([]);
+  }
+  for (const { point } of handlePositions(annotation)) {
+    const { x, y } = imageToScreen(viewport, point);
+    context.fillStyle = '#fff';
+    context.strokeStyle = '#0969da';
+    context.fillRect(x - HANDLE_SIZE / 2, y - HANDLE_SIZE / 2, HANDLE_SIZE, HANDLE_SIZE);
+    context.strokeRect(x - HANDLE_SIZE / 2 + 0.5, y - HANDLE_SIZE / 2 + 0.5, HANDLE_SIZE - 1, HANDLE_SIZE - 1);
+  }
+  context.restore();
+}
+
+// ---- Edits and history ----
+
+/** Records a finished edit as one undo step and saves it. */
+function commitEdit(next: EditsDocument) {
+  draft = null;
+  // A click without dragging, or re-picking the same colour, is not an edit.
+  if (JSON.stringify(next) === JSON.stringify(history.present)) {
+    requestRender();
+    return;
+  }
+  history = commit(history, next);
+  documentChanged();
+}
+
+/** Called whenever the committed document changes (edit, undo, or redo). */
+function documentChanged() {
+  if (selectedId !== null && !findAnnotation(history.present, selectedId)) selectedId = null;
+  if (!readOnly) saver.schedule(serializeEdits(history.present));
+  updateControls();
+  requestRender();
+}
+
+function undoEdit() {
+  if (gesture || !canUndo(history)) return;
+  draft = null;
+  history = undo(history);
+  documentChanged();
+}
+
+function redoEdit() {
+  if (gesture || !canRedo(history)) return;
+  draft = null;
+  history = redo(history);
+  documentChanged();
+}
+
+function deleteSelected() {
+  if (gesture || readOnly || selectedId === null) return;
+  const id = selectedId;
+  selectedId = null;
+  commitEdit(removeAnnotation(history.present, id));
+}
+
+function select(id: string | null) {
+  selectedId = id;
+  updateControls();
+  requestRender();
+}
+
+// ---- Toolbar ----
+
+function setTool(next: Tool) {
+  if (readOnly && next !== 'select') return;
+  tool = next;
+  updateControls();
+  updateCursor(null);
+}
+
+/** Shows the selected annotation's style, or the style for new annotations. */
+function updateControls() {
+  for (const button of toolButtons) {
+    button.setAttribute('aria-checked', String(button.dataset.tool === tool));
+    button.disabled = readOnly && button.dataset.tool !== 'select';
+  }
+  const style = selectedAnnotation()?.style ?? defaultStyle;
+  colorInput.value = style.color;
+  const width = String(style.strokeWidth);
+  if (![...widthSelect.options].some((option) => option.value === width)) {
+    widthSelect.add(new Option(width, width));
+  }
+  widthSelect.value = width;
+  colorInput.disabled = readOnly;
+  widthSelect.disabled = readOnly;
+  deleteButton.disabled = readOnly || selectedId === null;
+  undoButton.disabled = readOnly || !canUndo(history);
+  redoButton.disabled = readOnly || !canRedo(history);
+}
+
+/**
+ * Applies a style change from the toolbar. It becomes the style for new annotations
+ * (and is remembered for later sessions) and restyles the selected annotation.
+ * `final` is false while the colour picker is still open: the change is then only
+ * previewed, so picking a colour is a single undo step.
+ */
+function changeStyle(change: Partial<Style>, final: boolean) {
+  if (readOnly) return;
+  const selected = findAnnotation(history.present, selectedId);
+  if (selected) {
+    const restyled = replaceAnnotation(history.present, restyleAnnotation(selected, change));
+    if (final) commitEdit(restyled);
+    else {
+      draft = restyled;
+      requestRender();
+    }
+  }
+  if (final) {
+    const next = sanitizeStyle({ ...defaultStyle, ...change }, defaultStyle);
+    if (!sameStyle(next, defaultStyle)) {
+      defaultStyle = next;
+      invoke<Style>('set_editor_style', { style: next }).catch(showError);
+    }
+  }
+}
+
+// ---- Zoom and pan ----
+
+function fitToWindow() {
+  fitMode = true;
+  viewport = fitViewport(imageSize, viewSize(), pixelRatio());
+  requestRender();
+}
+
+function actualSize() {
+  fitMode = false;
+  viewport = viewportAtZoom(imageSize, viewSize(), pixelRatio(), 1);
+  requestRender();
+}
+
+function zoomTo(zoom: number, anchor: Point = { x: stage.clientWidth / 2, y: stage.clientHeight / 2 }) {
+  fitMode = false;
+  viewport = zoomAt(viewport, pixelRatio(), zoom, anchor);
+  requestRender();
+}
+
+function zoomStep(direction: 1 | -1) {
+  zoomTo(steppedZoom(zoomLevel(viewport, pixelRatio()), direction));
+}
+
+function pan(dx: number, dy: number) {
+  fitMode = false;
+  viewport = panBy(viewport, dx, dy);
+  requestRender();
+}
+
+// ---- Pointer input ----
+
+/** Pointer position in CSS pixels relative to the canvas. */
+function screenPoint(event: PointerEvent | WheelEvent): Point {
+  const rect = canvas.getBoundingClientRect();
+  return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+}
+
+const imagePoint = (event: PointerEvent) => screenToImage(viewport, screenPoint(event));
+/** A distance in CSS pixels, converted to image pixels at the current zoom. */
+const toImageDistance = (cssPixels: number) => cssPixels / viewport.scale;
+
+/** The handle of the selected annotation under the pointer, if any. */
+function selectedHandleAt(point: Point): Handle | undefined {
+  const selected = selectedAnnotation();
+  return selected ? handleAt(selected, point, toImageDistance(HANDLE_SIZE / 2 + 2)) : undefined;
+}
+
+function newAnnotationTemplate(kind: Exclude<Tool, 'select'>): Annotation {
+  const style = { ...defaultStyle };
+  if (kind === 'rectangle') return { id: newAnnotationId(), kind, x: 0, y: 0, width: 0, height: 0, style };
+  return { id: newAnnotationId(), kind, start: { x: 0, y: 0 }, end: { x: 0, y: 0 }, style };
+}
+
+function startGesture(event: PointerEvent, next: Gesture) {
+  gesture = { ...next, pointerId: event.pointerId };
+  canvas.setPointerCapture(event.pointerId);
+  updateCursor(null);
+}
+
+canvas.addEventListener('pointerdown', (event) => {
+  if (gesture || !image) return;
+  // A colour still being previewed becomes a real edit before anything else happens.
+  if (draft) commitEdit(draft);
+
+  const wantsPan = event.button === 1 || (event.button === 0 && (spaceHeld || readOnly));
+  if (wantsPan) {
+    event.preventDefault();
+    startGesture(event, { kind: 'pan', last: screenPoint(event) });
+    return;
+  }
+  if (event.button !== 0) return;
+
+  const point = imagePoint(event);
+  const handle = selectedHandleAt(point);
+  const selected = selectedAnnotation();
+  if (handle && selected) {
+    startGesture(event, { kind: 'resize', original: selected, handle });
+    return;
+  }
+  if (tool !== 'select') {
+    select(null);
+    startGesture(event, { kind: 'draw', template: newAnnotationTemplate(tool), start: point });
+    return;
+  }
+  const hit = annotationAt(history.present.annotations, point, toImageDistance(CLICK_TOLERANCE));
+  if (hit) {
+    select(hit.id);
+    startGesture(event, { kind: 'move', original: hit, start: point });
+  } else {
+    // Dragging the empty canvas pans, which is handy without a mouse wheel.
+    select(null);
+    startGesture(event, { kind: 'pan', last: screenPoint(event) });
+  }
+});
+
+canvas.addEventListener('pointermove', (event) => {
+  if (!gesture || event.pointerId !== gesture.pointerId) {
+    updateCursor(event);
+    return;
+  }
+  const point = imagePoint(event);
+  switch (gesture.kind) {
+    case 'pan': {
+      const now = screenPoint(event);
+      pan(now.x - gesture.last.x, now.y - gesture.last.y);
+      gesture.last = now;
+      return;
+    }
+    case 'move': {
+      const moved = moveAnnotation(gesture.original, point.x - gesture.start.x, point.y - gesture.start.y);
+      draft = replaceAnnotation(history.present, moved);
+      break;
+    }
+    case 'resize':
+      draft = replaceAnnotation(history.present, resizeAnnotation(gesture.original, gesture.handle, point));
+      break;
+    case 'draw':
+      draft = addAnnotation(history.present, annotationFromDrag(gesture.template, gesture.start, point));
+      break;
+  }
+  requestRender();
+});
+
+function endGesture(event: PointerEvent, cancelled: boolean) {
+  if (!gesture || event.pointerId !== gesture.pointerId) return;
+  const finished = gesture;
+  gesture = null;
+  if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+
+  if (cancelled || !draft) {
+    draft = null;
+  } else if (finished.kind === 'draw') {
+    const drawn = findAnnotation(draft, finished.template.id);
+    if (drawn && !isTooSmall(drawn, toImageDistance(MINIMUM_DRAW_SIZE))) {
+      commitEdit(draft);
+      select(drawn.id);
+    } else {
+      draft = null;
+    }
+  } else {
+    commitEdit(draft);
+  }
+  updateCursor(event);
+  requestRender();
+}
+
+canvas.addEventListener('pointerup', (event) => endGesture(event, false));
+canvas.addEventListener('pointercancel', (event) => endGesture(event, true));
+// Stop the middle button from starting the browser's auto-scroll.
+canvas.addEventListener('mousedown', (event) => {
+  if (event.button === 1) event.preventDefault();
+});
+
+const RESIZE_CURSORS: Record<string, string> = {
+  nw: 'nwse-resize',
+  se: 'nwse-resize',
+  ne: 'nesw-resize',
+  sw: 'nesw-resize',
+  n: 'ns-resize',
+  s: 'ns-resize',
+  e: 'ew-resize',
+  w: 'ew-resize',
+  start: 'move',
+  end: 'move',
+};
+
+function updateCursor(event: PointerEvent | null) {
+  let cursor = tool === 'select' ? 'default' : 'crosshair';
+  if (gesture) {
+    cursor = gesture.kind === 'pan' ? 'grabbing' : gesture.kind === 'resize' ? RESIZE_CURSORS[gesture.handle] : gesture.kind === 'move' ? 'move' : 'crosshair';
+  } else if (spaceHeld || readOnly) {
+    cursor = 'grab';
+  } else if (event && image) {
+    const point = imagePoint(event);
+    const handle = selectedHandleAt(point);
+    if (handle) cursor = RESIZE_CURSORS[handle];
+    else if (tool === 'select' && annotationAt(history.present.annotations, point, toImageDistance(CLICK_TOLERANCE))) cursor = 'move';
+  }
+  canvas.style.cursor = cursor;
+}
+
+// Wheel scrolls the view; Ctrl+wheel (and touchpad pinch, which arrives as Ctrl+wheel) zooms
+// around the pointer. `passive: false` is needed to stop the page itself from zooming.
+canvas.addEventListener(
+  'wheel',
+  (event) => {
+    event.preventDefault();
+    if (!image) return;
+    // Mouse wheels may report lines instead of pixels.
+    const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
+    if (event.ctrlKey) {
+      const factor = Math.exp(-event.deltaY * unit * 0.002);
+      zoomTo(zoomLevel(viewport, pixelRatio()) * factor, screenPoint(event));
+    } else if (event.shiftKey && event.deltaX === 0) {
+      pan(-event.deltaY * unit, 0);
+    } else {
+      pan(-event.deltaX * unit, -event.deltaY * unit);
+    }
+  },
+  { passive: false },
+);
+
+// ---- Keyboard ----
+
+window.addEventListener('keydown', (event) => {
+  const target = event.target as HTMLElement;
+  if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement) return;
+  const ctrl = event.ctrlKey || event.metaKey;
+  const key = event.key.toLowerCase();
+  let handled = true;
+  if (ctrl && key === 'z' && !event.shiftKey) undoEdit();
+  else if (ctrl && (key === 'y' || (key === 'z' && event.shiftKey))) redoEdit();
+  else if (ctrl && key === '0') fitToWindow();
+  else if (ctrl && key === '1') actualSize();
+  else if (ctrl && (key === '=' || key === '+')) zoomStep(1);
+  else if (ctrl && key === '-') zoomStep(-1);
+  else if (ctrl) handled = false;
+  else if (key === 'delete' || key === 'backspace') deleteSelected();
+  else if (key === 'escape') select(null);
+  else if (key === 'v') setTool('select');
+  else if (key === 'r') setTool('rectangle');
+  else if (key === 'a') setTool('arrow');
+  else if (key === ' ') {
+    spaceHeld = true;
+    updateCursor(null);
+  } else handled = false;
+  if (handled) event.preventDefault();
+});
+
+window.addEventListener('keyup', (event) => {
+  if (event.key === ' ') {
+    spaceHeld = false;
+    updateCursor(null);
+  }
+});
+
+window.addEventListener('blur', () => {
+  spaceHeld = false;
+});
+
+// ---- Toolbar wiring ----
+
+for (const button of toolButtons) {
+  button.addEventListener('click', () => setTool(button.dataset.tool as Tool));
+}
+// `input` fires while the colour picker is open (preview); `change` when a colour is chosen.
+colorInput.addEventListener('input', () => changeStyle({ color: colorInput.value }, false));
+colorInput.addEventListener('change', () => changeStyle({ color: colorInput.value }, true));
+widthSelect.addEventListener('change', () => {
+  changeStyle({ strokeWidth: Number(widthSelect.value) }, true);
+  widthSelect.blur(); // give the keyboard shortcuts back to the canvas
+});
+deleteButton.addEventListener('click', deleteSelected);
+undoButton.addEventListener('click', undoEdit);
+redoButton.addEventListener('click', redoEdit);
+zoomInButton.addEventListener('click', () => zoomStep(1));
+zoomOutButton.addEventListener('click', () => zoomStep(-1));
+zoomFitButton.addEventListener('click', fitToWindow);
+zoomActualButton.addEventListener('click', actualSize);
+
+new ResizeObserver(resizeCanvas).observe(stage);
+
+/** Re-renders when the window moves to a monitor with a different scale factor. */
+function watchPixelRatio() {
+  const query = window.matchMedia(`(resolution: ${pixelRatio()}dppx)`);
+  query.addEventListener(
+    'change',
+    () => {
+      resizeCanvas();
+      watchPixelRatio();
+    },
+    { once: true },
+  );
+}
+watchPixelRatio();
+
+// ---- Closing ----
+
+const timeout = (ms: number) =>
+  new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Saving took too long')), ms));
+
+// Save before the window goes away. Once a page listens for this, Tauri waits for the
+// handler and then closes the window, unless the handler calls `preventDefault()`.
+void getCurrentWindow().onCloseRequested(async (event) => {
+  if (draft && !gesture) commitEdit(draft);
+  try {
+    await Promise.race([saver.flush(), timeout(CLOSE_SAVE_TIMEOUT_MS)]);
+  } catch (error) {
+    if (!window.confirm(`Your latest edits could not be saved (${String(error)}). Close anyway?`)) {
+      event.preventDefault();
+    }
+  }
+});
+
+// ---- Loading ----
+
 async function openCapture(id: string) {
-  const [capture, edits, protocolUrl] = await Promise.all([
+  captureId = id;
+  const [capture, rawEdits, protocolUrl, savedStyle] = await Promise.all([
     invoke<CaptureMetadata>('get_capture', { id }),
-    invoke<SavedEdits>('load_edits', { id }),
+    invoke<unknown>('load_edits', { id }),
     invoke<string>('snapshot_protocol_url'),
+    invoke<Style>('get_editor_style').catch(() => DEFAULT_STYLE),
   ]);
   title.textContent = new Date(capture.capturedAt).toLocaleString();
   details.textContent = `${capture.width} × ${capture.height} · ${describeSource(capture.source)}`;
-  const count = edits?.annotations?.length ?? 0;
-  editsSummary.textContent = edits ? `${count} saved annotation${count === 1 ? '' : 's'}` : 'No edits yet';
+  defaultStyle = sanitizeStyle(savedStyle);
 
-  // Show the image at its real pixel size when not fitted: CSS pixels are scaled by the
-  // display, so divide by devicePixelRatio to get one image pixel per screen pixel.
-  image.style.setProperty('--natural-width', `${capture.width / window.devicePixelRatio}px`);
-  image.src = `${protocolUrl}original/${capture.id}`;
+  const parsed = parseEdits(rawEdits);
+  if (parsed.ok) {
+    history = createHistory(parsed.document);
+    if (parsed.skipped > 0) {
+      showError(`${parsed.skipped} saved annotation(s) could not be read and will be dropped when this capture is edited.`);
+    }
+    const count = parsed.document.annotations.length;
+    saveStatus.textContent = rawEdits === null ? 'No edits yet' : `${count} annotation${count === 1 ? '' : 's'} loaded`;
+  } else {
+    readOnly = true;
+    showError(parsed.reason);
+  }
+
+  const loaded = new Image();
+  loaded.src = `${protocolUrl}original/${capture.id}`;
+  await loaded.decode();
+  image = loaded;
+  imageSize = { width: loaded.naturalWidth, height: loaded.naturalHeight };
+  updateControls();
+  fitToWindow();
+  resizeCanvas();
 }
 
-fitToWindow.addEventListener('change', applyFit);
-applyFit();
-
+updateControls();
 const id = new URLSearchParams(window.location.search).get('id');
 if (id) {
   openCapture(id).catch(showError);

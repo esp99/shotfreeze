@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "editor",
+  "description": "Editor windows save their edits when closed, then close themselves. Once the page listens for the close request, Tauri leaves closing to the page, which needs permission to destroy its own window.",
+  "windows": [
+    "editor-*"
+  ],
+  "permissions": [
+    "core:window:allow-destroy"
+  ]
+}
