@@ -640,6 +640,10 @@ async function openCapture(id: string) {
   }
 
   const loaded = new Image();
+  // The image comes from another origin (the snapshot protocol). Requesting it in CORS
+  // mode, which the protocol allows, keeps the canvas readable (not "tainted"), so
+  // export and blur can read its pixels back with getImageData or toBlob.
+  loaded.crossOrigin = 'anonymous';
   loaded.src = `${protocolUrl}original/${capture.id}`;
   await loaded.decode();
   image = loaded;
