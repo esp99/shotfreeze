@@ -4,11 +4,13 @@ import {
   MAX_ZOOM,
   MIN_ZOOM,
   fitViewport,
+  fitViewportToRegion,
   imageToScreen,
   panBy,
   screenToImage,
   steppedZoom,
   viewportAtZoom,
+  viewportAtZoomOnRegion,
   zoomAt,
   zoomLevel,
 } from './viewport.ts';
@@ -63,6 +65,30 @@ test('zoom steps go to the next level', () => {
   assert.equal(steppedZoom(0.8, 1), 1);
   assert.equal(steppedZoom(MAX_ZOOM, 1), MAX_ZOOM);
   assert.equal(steppedZoom(MIN_ZOOM, -1), MIN_ZOOM);
+});
+
+test('fitting a region (the cropped area) centres that region, not the whole image', () => {
+  const region = { x: 1000, y: 500, width: 400, height: 300 };
+  const view = { width: 832, height: 632 }; // 800 x 600 inside the 16 px margins
+  const viewport = fitViewportToRegion(region, view, 1);
+  assert.equal(viewport.scale, 1); // a small region is not enlarged past 100%
+  const topLeft = imageToScreen(viewport, { x: 1000, y: 500 });
+  const bottomRight = imageToScreen(viewport, { x: 1400, y: 800 });
+  assert.deepEqual(topLeft, { x: 216, y: 166 });
+  assert.deepEqual(bottomRight, { x: 616, y: 466 });
+
+  const large = { x: 100, y: 0, width: 1600, height: 600 };
+  const shrunk = fitViewportToRegion(large, view, 1);
+  close(shrunk.scale, 0.5);
+  assert.deepEqual(imageToScreen(shrunk, { x: 100, y: 0 }), { x: 16, y: 166 });
+});
+
+test('100% on a region centres it at one image pixel per device pixel', () => {
+  const region = { x: 200, y: 100, width: 100, height: 60 };
+  const viewport = viewportAtZoomOnRegion(region, { width: 1000, height: 500 }, 2, 1);
+  close(viewport.scale, 0.5);
+  const centre = imageToScreen(viewport, { x: 250, y: 130 });
+  assert.deepEqual(centre, { x: 500, y: 250 });
 });
 
 test('panning moves the offset', () => {

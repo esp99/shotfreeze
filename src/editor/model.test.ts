@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   type Annotation,
   DEFAULT_STYLE,
+  type EditsDocument,
   EDITS_VERSION,
   addAnnotation,
   drawingOrder,
@@ -17,6 +18,7 @@ import {
   sanitizeStyle,
   serializeEdits,
   supportsFill,
+  setCrop,
 } from './model.ts';
 
 const rectangle: Annotation = {
@@ -177,4 +179,53 @@ test('drawing order puts blur and pixelate first and keeps the rest in order', (
     ['b', 'p', 'r', 'h'],
   );
   assert.ok(isRedaction(blurred) && isRedaction(pixelated) && !isRedaction(highlight));
+});
+
+// ---- Crop (TASK-10) ----
+
+test('a crop survives a save and reload', () => {
+  const document = { annotations: [rectangle], crop: { x: 5, y: 6, width: 70, height: 80 } };
+  const reloaded = parseEdits(JSON.parse(JSON.stringify(serializeEdits(document))));
+  assert.deepEqual(reloaded, { ok: true, document, skipped: 0 });
+  assert.equal(serializeEdits(document).version, EDITS_VERSION);
+});
+
+test('files without a crop load as uncropped and are saved without one', () => {
+  const parsed = parseEdits({ version: 1, annotations: [rectangle] });
+  assert.ok(parsed.ok);
+  assert.equal(parsed.document.crop, undefined);
+  assert.ok(!('crop' in serializeEdits(parsed.document)));
+});
+
+test('an unusable saved crop is ignored, a backwards one normalized', () => {
+  for (const crop of [null, 'x', { x: 1, y: 2, width: 'a', height: 3 }, { x: 1, y: 2, width: 0, height: 3 }]) {
+    const parsed = parseEdits({ version: 1, annotations: [], crop });
+    assert.ok(parsed.ok);
+    assert.equal(parsed.document.crop, undefined);
+  }
+  const parsed = parseEdits({ version: 1, annotations: [], crop: { x: 50, y: 50, width: -20, height: -10 } });
+  assert.ok(parsed.ok);
+  assert.deepEqual(parsed.document.crop, { x: 30, y: 40, width: 20, height: 10 });
+});
+
+test('setting and clearing the crop never touches the annotations', () => {
+  const start: EditsDocument = { annotations: [rectangle, arrow] };
+  const cropped = setCrop(start, { x: 1, y: 2, width: 3, height: 4 });
+  assert.deepEqual(cropped.crop, { x: 1, y: 2, width: 3, height: 4 });
+  assert.equal(cropped.annotations, start.annotations);
+  assert.equal(start.crop, undefined, 'the input document is unchanged');
+  const cleared = setCrop(cropped, undefined);
+  assert.ok(!('crop' in cleared));
+  assert.deepEqual(cleared, start);
+});
+
+test('annotation edits keep the crop', () => {
+  const crop = { x: 1, y: 2, width: 3, height: 4 };
+  let document = setCrop(emptyDocument(), crop);
+  document = addAnnotation(document, rectangle);
+  document = replaceAnnotation(document, restyleAnnotation(rectangle, { color: '#123456' }));
+  document = removeAnnotation(document, 'nothing');
+  assert.deepEqual(document.crop, crop);
+  document = removeAnnotation(document, rectangle.id);
+  assert.deepEqual(document, { annotations: [], crop });
 });
