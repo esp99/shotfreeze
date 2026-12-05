@@ -42,7 +42,9 @@ export const MAX_STROKE_WIDTH = 64;
  *   pixelate, highlight, text, and callouts later),
  * - segment annotations by two end points (arrow now; line later).
  */
-export type BoxKind = 'rectangle';
+export type BoxKind = 'rectangle' | RedactionKind | 'highlight';
+/** Box kinds that hide what is under them (TASK-13). See `drawingOrder` for how they layer. */
+export type RedactionKind = 'blur' | 'pixelate';
 export type SegmentKind = 'arrow';
 
 export interface BoxAnnotation extends Box {
@@ -72,11 +74,35 @@ export interface EditsFile {
   annotations: Annotation[];
 }
 
-const BOX_KINDS: readonly string[] = ['rectangle'];
+const REDACTION_KINDS: readonly string[] = ['blur', 'pixelate'];
+const BOX_KINDS: readonly string[] = ['rectangle', ...REDACTION_KINDS, 'highlight'];
+/** Box kinds that cover their whole area, so a click anywhere inside selects them. */
+const FILLED_BOX_KINDS: readonly string[] = [...REDACTION_KINDS, 'highlight'];
 const SEGMENT_KINDS: readonly string[] = ['arrow'];
 
 export function isBoxAnnotation(annotation: Annotation): annotation is BoxAnnotation {
   return BOX_KINDS.includes(annotation.kind);
+}
+
+/** Blur and pixelate: annotations that hide the original pixels under their box. */
+export function isRedaction(annotation: Annotation): annotation is BoxAnnotation & { kind: RedactionKind } {
+  return REDACTION_KINDS.includes(annotation.kind);
+}
+
+/** Whether the annotation covers its whole box (hit on the inside, not just the outline). */
+export function isFilledBox(annotation: Annotation): boolean {
+  return FILLED_BOX_KINDS.includes(annotation.kind);
+}
+
+/**
+ * The order annotations are drawn in, bottom first. Blur and pixelate always sit
+ * directly on the original image, below every other annotation, whatever order they
+ * were drawn in: they are computed from the original's pixels, so drawing them later
+ * would otherwise wipe out arrows or text underneath. Everything else keeps its
+ * document order. Hit testing uses the same order so the topmost thing on screen wins.
+ */
+export function drawingOrder(annotations: readonly Annotation[]): Annotation[] {
+  return [...annotations.filter(isRedaction), ...annotations.filter((annotation) => !isRedaction(annotation))];
 }
 
 export function emptyDocument(): EditsDocument {

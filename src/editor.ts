@@ -85,7 +85,7 @@ const MINIMUM_DRAW_SIZE = 4;
 const SAVE_DELAY_MS = 500;
 const CLOSE_SAVE_TIMEOUT_MS = 5000;
 
-type Tool = 'select' | 'rectangle' | 'arrow';
+type Tool = 'select' | 'rectangle' | 'arrow' | 'blur' | 'pixelate' | 'highlight';
 
 /** What the pointer is doing while a button is held down. */
 type Gesture =
@@ -181,7 +181,8 @@ function render() {
   context.drawImage(image, 0, 0);
   context.shadowColor = 'transparent';
   context.shadowBlur = 0;
-  drawAnnotations(context, currentDocument().annotations);
+  // The original is passed along so blur and pixelate can read its pixels.
+  drawAnnotations(context, currentDocument().annotations, image);
 
   // Selection outline and handles are drawn in CSS pixels so they keep their size at any zoom.
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -367,8 +368,8 @@ function selectedHandleAt(point: Point): Handle | undefined {
 
 function newAnnotationTemplate(kind: Exclude<Tool, 'select'>): Annotation {
   const style = { ...defaultStyle };
-  if (kind === 'rectangle') return { id: newAnnotationId(), kind, x: 0, y: 0, width: 0, height: 0, style };
-  return { id: newAnnotationId(), kind, start: { x: 0, y: 0 }, end: { x: 0, y: 0 }, style };
+  if (kind === 'arrow') return { id: newAnnotationId(), kind, start: { x: 0, y: 0 }, end: { x: 0, y: 0 }, style };
+  return { id: newAnnotationId(), kind, x: 0, y: 0, width: 0, height: 0, style };
 }
 
 function startGesture(event: PointerEvent, next: Gesture) {
@@ -540,6 +541,9 @@ window.addEventListener('keydown', (event) => {
   else if (key === 'v') setTool('select');
   else if (key === 'r') setTool('rectangle');
   else if (key === 'a') setTool('arrow');
+  else if (key === 'b') setTool('blur');
+  else if (key === 'p') setTool('pixelate');
+  else if (key === 'h') setTool('highlight');
   else if (key === ' ') {
     spaceHeld = true;
     updateCursor(null);

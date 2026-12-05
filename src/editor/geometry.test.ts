@@ -77,3 +77,20 @@ test('arrowheads end at the tip and the shaft stops inside the head', () => {
   assert.ok(shaftEnd.x < 100 && shaftEnd.x > head[1].x);
   assert.ok(Math.abs(head[1].y + head[2].y) < 1e-9); // symmetric around the shaft
 });
+
+test('blur, pixelate, and highlight are hit anywhere inside their box', () => {
+  for (const kind of ['blur', 'pixelate', 'highlight'] as const) {
+    const filled: BoxAnnotation = { ...box, id: kind, kind };
+    assert.ok(hitTest(filled, { x: 200, y: 150 }, 3), kind);
+    assert.ok(hitTest(filled, { x: 98, y: 150 }, 3), kind);
+    assert.ok(!hitTest(filled, { x: 50, y: 150 }, 3), kind);
+  }
+});
+
+test('blur and pixelate sit below other annotations for hit testing too', () => {
+  const blurBox: BoxAnnotation = { ...box, id: 'blur', kind: 'blur' };
+  const crossing: SegmentAnnotation = { ...arrow, id: 'arrow', start: { x: 150, y: 150 }, end: { x: 250, y: 150 } };
+  // The blur was added last, but the arrow is drawn on top of it, so the arrow wins.
+  assert.equal(annotationAt([crossing, blurBox], { x: 200, y: 150 }, 2)?.id, 'arrow');
+  assert.equal(annotationAt([crossing, blurBox], { x: 200, y: 180 }, 2)?.id, 'blur');
+});

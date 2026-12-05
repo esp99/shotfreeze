@@ -5,7 +5,9 @@ import {
   DEFAULT_STYLE,
   EDITS_VERSION,
   addAnnotation,
+  drawingOrder,
   emptyDocument,
+  isRedaction,
   parseEdits,
   removeAnnotation,
   replaceAnnotation,
@@ -102,4 +104,32 @@ test('restyling validates the new values', () => {
   assert.deepEqual(restyled.style, { color: '#abcdef', strokeWidth: 1 });
   assert.deepEqual(restyleAnnotation(rectangle, { color: 'nope' }).style, rectangle.style);
   assert.deepEqual(sanitizeStyle(undefined), DEFAULT_STYLE);
+});
+
+test('blur, pixelate, and highlight round-trip through edits.json version 1', () => {
+  const style = { color: '#ffd400', strokeWidth: 4 };
+  const annotations: Annotation[] = [
+    { id: 'b', kind: 'blur', x: 1, y: 2, width: 30, height: 40, style },
+    { id: 'p', kind: 'pixelate', x: 5, y: 6, width: 70, height: 80, style },
+    { id: 'h', kind: 'highlight', x: 9, y: 10, width: 11, height: 12, style },
+  ];
+  const file = serializeEdits({ annotations });
+  assert.equal(file.version, 1);
+  const parsed = parseEdits(JSON.parse(JSON.stringify(file)));
+  assert.ok(parsed.ok);
+  assert.equal(parsed.skipped, 0);
+  assert.deepEqual(parsed.document.annotations, annotations);
+});
+
+test('drawing order puts blur and pixelate first and keeps the rest in order', () => {
+  const style = { color: '#ff0000', strokeWidth: 4 };
+  const plain: Annotation = { id: 'r', kind: 'rectangle', x: 0, y: 0, width: 5, height: 5, style };
+  const blurred: Annotation = { id: 'b', kind: 'blur', x: 0, y: 0, width: 5, height: 5, style };
+  const highlight: Annotation = { id: 'h', kind: 'highlight', x: 0, y: 0, width: 5, height: 5, style };
+  const pixelated: Annotation = { id: 'p', kind: 'pixelate', x: 0, y: 0, width: 5, height: 5, style };
+  assert.deepEqual(
+    drawingOrder([plain, blurred, highlight, pixelated]).map((annotation) => annotation.id),
+    ['b', 'p', 'r', 'h'],
+  );
+  assert.ok(isRedaction(blurred) && isRedaction(pixelated) && !isRedaction(highlight));
 });
