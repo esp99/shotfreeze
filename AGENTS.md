@@ -20,6 +20,16 @@ Read these only when the task calls for them.
 - Keep the handoff in `docs/handoff.md` short and current.
 - Verify changes through the Windows app. When touching capture, check region, window, and full-screen capture on each monitor, including a scaled display. When touching the editor, check that annotations survive close and reopen and that exported PNGs match what the editor shows.
 
+## Keeping context small
+
+Everything read stays in context for the rest of the session, so read only what the step needs.
+
+- Find code with `docs/code-map.md` and grep, then read line ranges. Do not print whole source files, especially several at once.
+- View only the Backlog tasks you need. Use `backlog task list --plain` for status, not a loop of `task view`.
+- Keep task implementation notes and final summaries short: what changed, decisions, and open points.
+- Crop or shrink screenshots before viewing them.
+- Sub-agents for parallel tickets get a short brief: the task ID, the files and line ranges that matter, the checks to run, and what the parent will handle (status, merging, docs). They read their own task, not the README or the whole conversation.
+
 <!-- BACKLOG.MD GUIDELINES START -->
 <!-- backlog.md-instructions-version: 1.57.4 -->
 <CRITICAL_INSTRUCTION>
