@@ -3,6 +3,7 @@
 
 mod capture;
 mod editor;
+mod export;
 mod hotkey;
 mod library;
 mod overlay;
@@ -217,6 +218,8 @@ fn main() {
             editor::open_capture,
             editor::get_editor_style,
             editor::set_editor_style,
+            export::copy_png_to_clipboard,
+            export::export_png,
             overlay::overlay_session,
             overlay::overlay_ready,
             overlay::overlay_confirm,

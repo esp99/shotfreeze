@@ -35,6 +35,15 @@ export function drawAnnotation(context: CanvasRenderingContext2D, annotation: An
   context.restore();
 }
 
-export function drawAnnotations(context: CanvasRenderingContext2D, annotations: readonly Annotation[]): void {
+/**
+ * Draws every annotation in order. `source` is the original image; blur and pixelate
+ * (TASK-13) read its pixels. Export (export.ts) passes it already.
+ */
+export function drawAnnotations(
+  context: CanvasRenderingContext2D,
+  annotations: readonly Annotation[],
+  source?: CanvasImageSource,
+): void {
+  void source; // not used until TASK-13
   for (const annotation of annotations) drawAnnotation(context, annotation);
 }
