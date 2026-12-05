@@ -115,3 +115,29 @@ select {
   height: 100%;
   touch-action: none;
 }
+
+/* The field for typing into a text box or callout. Its text is invisible: the canvas
+   draws the real text underneath, and the field only shows the caret and selection.
+   Position, font, and size are set from script (src/editor/text-field.ts). */
+#text-field {
+  position: absolute;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: transparent;
+  resize: none;
+  overflow: hidden;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+#text-field[hidden] {
+  display: none;
+}
+
+#text-field::selection {
+  color: transparent;
+  background: rgba(9, 105, 218, 0.35);
+}

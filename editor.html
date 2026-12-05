@@ -11,6 +11,9 @@
         <button type="button" class="tool" data-tool="select" title="Select, move, and resize (V)">Select</button>
         <button type="button" class="tool" data-tool="rectangle" title="Rectangle (R)">Rectangle</button>
         <button type="button" class="tool" data-tool="arrow" title="Arrow (A)">Arrow</button>
+        <button type="button" class="tool" data-tool="text" title="Text: click to type, click a text to edit it (T)">Text</button>
+        <button type="button" class="tool" data-tool="callout" title="Callout: drag from what to point at to where the bubble goes (K)">Callout</button>
+        <button type="button" class="tool" data-tool="step" title="Numbered step: click to add the next number (N)">Step</button>
       </div>
       <div class="group">
         <label title="Colour"><input id="style-color" type="color" /></label>
@@ -26,6 +29,24 @@
             <option value="12">12</option>
             <option value="16">16</option>
             <option value="24">24</option>
+          </select>
+        </label>
+        <label class="hint" title="Font size of text, callouts, and steps, in image pixels">
+          Size
+          <select id="font-size">
+            <option value="12">12</option>
+            <option value="14">14</option>
+            <option value="16">16</option>
+            <option value="18">18</option>
+            <option value="20">20</option>
+            <option value="24">24</option>
+            <option value="28">28</option>
+            <option value="32">32</option>
+            <option value="40">40</option>
+            <option value="48">48</option>
+            <option value="64">64</option>
+            <option value="80">80</option>
+            <option value="96">96</option>
           </select>
         </label>
         <button type="button" id="delete" title="Delete the selected annotation (Delete)">Delete</button>
@@ -53,6 +74,7 @@
     <p id="editor-error" class="error" hidden></p>
     <div id="stage">
       <canvas id="canvas"></canvas>
+      <textarea id="text-field" hidden spellcheck="false" autocomplete="off" wrap="off" aria-label="Text"></textarea>
     </div>
     <script type="module" src="/src/editor.ts"></script>
   </body>

@@ -6,13 +6,17 @@ import {
   type Box,
   type Point,
   isBoxAnnotation,
+  isLabelAnnotation,
   normalizeBox,
 } from './model.ts';
+import { hitTestLabel, labelBounds, labelHandles, moveLabel, moveTail } from './labels.ts';
 
 /** Handles of a box annotation, named by compass direction, plus the two ends of a segment. */
 export type BoxHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 export type SegmentHandle = 'start' | 'end';
-export type Handle = BoxHandle | SegmentHandle;
+/** The tip of a callout's pointer tail (TASK-12). */
+export type LabelHandle = 'tail';
+export type Handle = BoxHandle | SegmentHandle | LabelHandle;
 
 const BOX_HANDLES: readonly BoxHandle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
 
@@ -33,6 +37,7 @@ export function distanceToSegment(point: Point, a: Point, b: Point): number {
 
 /** Smallest box containing the annotation's geometry (without stroke width). */
 export function annotationBounds(annotation: Annotation): Box {
+  if (isLabelAnnotation(annotation)) return labelBounds(annotation);
   if (isBoxAnnotation(annotation)) {
     return { x: annotation.x, y: annotation.y, width: annotation.width, height: annotation.height };
   }
@@ -53,6 +58,7 @@ export function annotationBounds(annotation: Annotation): Box {
  * block clicks on the shapes and image beneath it.
  */
 export function hitTest(annotation: Annotation, point: Point, tolerance: number): boolean {
+  if (isLabelAnnotation(annotation)) return hitTestLabel(annotation, point, tolerance);
   const reach = annotation.style.strokeWidth / 2 + tolerance;
   if (isBoxAnnotation(annotation)) {
     const { x, y, width, height } = annotation;
@@ -75,6 +81,7 @@ export function annotationAt(annotations: readonly Annotation[], point: Point, t
 
 /** Where each handle of an annotation sits. */
 export function handlePositions(annotation: Annotation): { handle: Handle; point: Point }[] {
+  if (isLabelAnnotation(annotation)) return labelHandles(annotation);
   if (!isBoxAnnotation(annotation)) {
     return [
       { handle: 'start', point: annotation.start },
@@ -115,6 +122,7 @@ export function handleAt(annotation: Annotation, point: Point, radius: number): 
 
 /** The annotation shifted by (dx, dy). */
 export function moveAnnotation(annotation: Annotation, dx: number, dy: number): Annotation {
+  if (isLabelAnnotation(annotation)) return moveLabel(annotation, dx, dy);
   if (isBoxAnnotation(annotation)) {
     return { ...annotation, x: annotation.x + dx, y: annotation.y + dy };
   }
@@ -132,12 +140,13 @@ export function moveAnnotation(annotation: Annotation, dx: number, dy: number): 
  * negative size.
  */
 export function resizeAnnotation(annotation: Annotation, handle: Handle, point: Point): Annotation {
+  if (isLabelAnnotation(annotation)) return handle === 'tail' ? moveTail(annotation, point) : annotation;
   if (!isBoxAnnotation(annotation)) {
     if (handle === 'start') return { ...annotation, start: { ...point } };
     if (handle === 'end') return { ...annotation, end: { ...point } };
     return annotation;
   }
-  if (handle === 'start' || handle === 'end') return annotation;
+  if (handle === 'start' || handle === 'end' || handle === 'tail') return annotation;
   let left = annotation.x;
   let top = annotation.y;
   let right = annotation.x + annotation.width;
@@ -155,6 +164,8 @@ export function resizeAnnotation(annotation: Annotation, handle: Handle, point: 
  * two points; segment kinds run from one to the other.
  */
 export function annotationFromDrag(template: Annotation, from: Point, to: Point): Annotation {
+  // Labels are placed by clicking (see labels.ts), not drawn; dragging just moves them.
+  if (isLabelAnnotation(template)) return moveLabel(template, to.x - template.x, to.y - template.y);
   if (isBoxAnnotation(template)) {
     return { ...template, ...normalizeBox({ x: from.x, y: from.y, width: to.x - from.x, height: to.y - from.y }) };
   }
@@ -163,6 +174,7 @@ export function annotationFromDrag(template: Annotation, from: Point, to: Point)
 
 /** Whether a freshly drawn annotation is too small to be intended (a click, not a drag). */
 export function isTooSmall(annotation: Annotation, minimumSize: number): boolean {
+  if (isLabelAnnotation(annotation)) return false;
   if (isBoxAnnotation(annotation)) return annotation.width < minimumSize && annotation.height < minimumSize;
   return distance(annotation.start, annotation.end) < minimumSize;
 }
