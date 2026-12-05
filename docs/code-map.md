@@ -1,0 +1,18 @@
+# Code map
+
+- `src-tauri/src/main.rs` sets up the app: plugins, shared state, Tauri commands, and hide-on-close.
+- `src-tauri/src/tray.rs` creates the tray icon and menu.
+- `src-tauri/src/hotkey.rs` registers the global hotkey and reports conflicts, including the Snipping Tool setting.
+- `src-tauri/src/capture.rs` freezes every monitor with the `xcap` crate, crops selections from the frozen frames, and stitches rectangles that cross monitors (`compose`).
+- `src-tauri/src/window_list.rs` lists the windows on screen (and their controls) when a capture starts, through the Win32 API (`windows` crate).
+- `src-tauri/src/overlay.rs` runs a capture session. It creates one overlay window per monitor and reuses it, shows the overlays, and saves the confirmed region. The module comment describes the whole flow.
+- `src-tauri/src/protocol.rs` serves frozen frames, thumbnails, and originals to the pages at `http://snapshot.localhost/...`.
+- `src-tauri/src/editor.rs` opens one editor window per capture.
+- `src-tauri/src/export.rs` copies the edited PNG to the clipboard and saves exports through the save dialog.
+- `src-tauri/src/library.rs` stores captures, metadata, thumbnails, and edits, one folder per capture. Its unit tests live in the same file.
+- `src-tauri/src/settings.rs` loads and saves `settings.json`.
+- `src/main.ts` is the main window: the library grid and the hotkey setting.
+- `src/overlay.ts` is the capture overlay: window hover, selection, handles, loupe, and the F/A shortcuts. All positions are in the monitor's physical pixels.
+- `src/editor.ts` is the editor window: canvas, tools, input, autosave, and closing. Its pure logic lives in `src/editor/`: `model.ts` (annotation types and the `edits.json` format), `geometry.ts` (hit testing, handles, move and resize), `history.ts` (undo/redo), `viewport.ts` (zoom and pan), `autosave.ts`, `render.ts` (draws annotations in image pixels; takes the original as `source` for blur and pixelate), `export.ts` (flattens the original and annotations at native resolution for Copy and Export), `crop.ts` (crop geometry and `effectiveCrop`, the shown and exported rectangle), `redact.ts` (blur and pixelate on pixel buffers), `labels.ts` (text, callout, and step layout and step numbering), `label-tools.ts` (what the Text, Callout, and Step tools do), and `text-field.ts` (the typing field over the canvas). Shift constraints live in `geometry.ts`. Tests sit next to them as `*.test.ts`.
+- Each kind of window has its own HTML page (`index.html`, `overlay.html`, `editor.html`), listed in `vite.config.ts`.
+- `src-tauri/icons/app-icon.svg` is the icon source. Regenerate the icons with `npx tauri icon src-tauri/icons/app-icon.svg -o src-tauri/icons`, then delete the `android`, `ios`, and `icon.icns` output.

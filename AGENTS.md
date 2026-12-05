@@ -1,19 +1,15 @@
 # Snapshot manager
 
-## Product scope
+Local, offline Windows screenshot app (capture, library, non-destructive editor) built with Tauri 2: Rust back end, TypeScript and Vite front end.
 
-- Build a local Windows desktop app for taking, organizing, and annotating screenshots.
-- Capture starts from a global hotkey or the tray: freeze the screen, then select a region, a window, or a full monitor. Handle multiple monitors and mixed display scaling.
-- Keep a library of previous captures that can be browsed, reopened, and edited later.
-- The editor supports crop, arrows, lines, rectangles and ellipses, text and callouts, numbered steps, highlight, and blur or pixelate. Edits are non-destructive: keep the original capture and store annotations separately so they stay editable.
-- Copy to clipboard and export to PNG from both the capture flow and the editor.
-- Later phases, tracked in the backlog: scrolling capture, full-page browser capture through a Chrome extension, and video recording.
-- Store captures and edits locally. The app works fully offline.
+## Read when needed
 
-## Stack
+Read these only when the task calls for them.
 
-- Tauri 2 desktop app. Rust handles capture, hotkeys, tray, storage, and file IO. The TypeScript and Vite front end handles the capture overlay and the editor canvas.
-- Prefer Windows-native capture APIs (Windows Graphics Capture or GDI through a maintained crate) over browser-based capture.
+- `docs/product.md`: product scope and stack choices. Read before adding or changing features or dependencies.
+- `docs/code-map.md`: what each source file does. Read before looking for or changing code.
+- `docs/handoff.md`: current state, pending checks, and testing tips. Read before continuing earlier work or testing the app.
+- `docs/user-guide.md`: user-facing behaviour and data locations. Read before changing behaviour, and update it afterwards.
 
 ## Working in this repository
 
@@ -21,7 +17,7 @@
 - Track work in Backlog.md (`backlog/`). Pick up tasks from the backlog, keep their status and acceptance criteria current, and add new tasks rather than expanding scope silently.
 - Keep `.operator/` out of Git. Use it for local test captures and scratch output. Keep personal screenshots out of commits and shared artifacts.
 - Keep Git local unless the owner asks to set up a remote.
-- Keep a short handoff in the README while the project is small.
+- Keep the handoff in `docs/handoff.md` short and current.
 - Verify changes through the Windows app. When touching capture, check region, window, and full-screen capture on each monitor, including a scaled display. When touching the editor, check that annotations survive close and reopen and that exported PNGs match what the editor shows.
 
 <!-- BACKLOG.MD GUIDELINES START -->
