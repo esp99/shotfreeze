@@ -1,11 +1,11 @@
 ---
 id: TASK-10
 title: Crop tool
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-05T07:48:21Z'
-updated_date: '2026-12-05T20:07:15Z'
+updated_date: '2026-12-05T21:06:49Z'
 labels:
   - editor
 milestone: m-2
@@ -24,8 +24,8 @@ Captures often include more than needed; cropping should be reversible like ever
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Crop can be applied, adjusted, and removed later without losing the original pixels
-- [ ] #2 Export uses the cropped area
+- [x] #1 Crop can be applied, adjusted, and removed later without losing the original pixels
+- [x] #2 Export uses the cropped area
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -50,4 +50,12 @@ Implementation (worktree branch, not yet merged or run live):
 - Export (AC #2): src/editor/export.ts belongs to TASK-14. After merging, call renderEditedImage(original, doc.annotations, doc.crop) (doc.crop is clamped and whole-pixel when written by the editor; effectiveCrop(imageSize, doc.crop) gives the exact output rectangle for hand-edited files).
 - Verified: npm test 56/56 (new crop, model crop round-trip/backward-compat/setCrop, viewport region tests), npm run build clean. No Rust changes (edits.json is passed through as opaque JSON).
 - Needs live verification in the app; ACs left unchecked.
+
+Live 2026-12-05: crop drawn and applied with Enter (one saved crop), Reset crop removed it, a new crop replaced it; it survives close and reopen; original.png hash unchanged. Copy gives exactly the cropped 480x340 area and matches the editor at 100%. Cosmetic: at a 1280-CSS-px wide window the crop hint wraps the info bar to a second line, so the image jumps ~30 CSS px when entering/leaving the Crop tool at 100%.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Non-destructive crop stored in edits.json, applied/adjusted/removed in the Crop tool; display, copy and export use the cropped area. Verified live.
+<!-- SECTION:FINAL_SUMMARY:END -->

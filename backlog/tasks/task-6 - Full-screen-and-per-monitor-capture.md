@@ -1,11 +1,11 @@
 ---
 id: TASK-6
 title: Full-screen and per-monitor capture
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-05T07:48:10Z'
-updated_date: '2026-12-05T13:26:02Z'
+updated_date: '2026-12-05T20:58:14Z'
 labels:
   - capture
 milestone: m-1
@@ -26,7 +26,7 @@ Sometimes the whole screen is wanted, and multi-monitor setups with different sc
 <!-- AC:BEGIN -->
 - [x] #1 A shortcut in the overlay captures the monitor under the pointer
 - [x] #2 Another option captures all monitors as one image
-- [ ] #3 Monitors with different scaling and negative coordinates capture correctly
+- [x] #3 Monitors with different scaling and negative coordinates capture correctly
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -49,4 +49,12 @@ Verified 2026-12-05 in tauri dev (DISPLAY4 primary at 0,0 and DISPLAY1 at -1920,
 - A: 3840x1080 stitched in desktop order. 43-464 px differed, all inside this terminal's live status line on the primary monitor (checked by cropping the saved image against the reference); none along the monitor seam.
 - cargo test: compose/desktop_bounds tests cover negative coordinates, seams, gaps and clipping.
 AC #3: negative coordinates are verified. Mixed scaling is not: both monitors run at 100%, and changing display scaling is left to the owner (same as TASK-19).
+
+Verified 2026-12-05 with DISPLAY1 (left, -1920,0) at 150% and DISPLAY4 (primary) at 100%, in tauri dev: F on the 150% monitor 0 of 2,073,600 px differ; F on the 100% monitor PASS; A 3840x1080 stitched, only 5 px differ, all in the live taskbar on the primary, none at the seam. Window (maximised Explorer, 1920x1008) and control (1419x776) on the 150% monitor PASS. The first runs reported a few differences at RGB(13,11,12): GDI+ CopyFromScreen (the script's reference) turns that colour into transparent black; plain GDI GetPixel reads what the app saved. scripts/capture-test.ps1 now counts that case as matching.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+F captures the monitor under the pointer and A stitches all monitors into one image. Verified pixel for pixel against GDI grabs on both monitors, with negative coordinates and mixed scaling (100% and 150%), including window and control capture on the scaled monitor.
+<!-- SECTION:FINAL_SUMMARY:END -->

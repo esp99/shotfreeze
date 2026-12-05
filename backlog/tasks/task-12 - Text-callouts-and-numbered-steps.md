@@ -1,11 +1,11 @@
 ---
 id: TASK-12
 title: Text, callouts, and numbered steps
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-05T07:48:26Z'
-updated_date: '2026-12-05T20:20:41Z'
+updated_date: '2026-12-05T21:06:50Z'
 labels:
   - editor
 milestone: m-2
@@ -24,9 +24,9 @@ Explaining a screenshot needs labels: plain text, speech-bubble callouts that po
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Text boxes support font size and colour and can be re-edited
-- [ ] #2 Callouts have a movable pointer tail
-- [ ] #3 Step markers number themselves automatically and renumber when one is deleted
+- [x] #1 Text boxes support font size and colour and can be re-edited
+- [x] #2 Callouts have a movable pointer tail
+- [x] #3 Step markers number themselves automatically and renumber when one is deleted
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -53,4 +53,12 @@ Implementation (worktree branch, not yet verified live):
 - src/editor/text-field.ts: textarea overlay with transparent text over the canvas rendering (canvas stays WYSIWYG); Enter = new line, Esc / Ctrl+Enter / click outside / blur = finish; isTypingTarget() keeps all editor shortcuts (letters, Delete, Ctrl+Z) away from typing.
 - editor.ts/editor.html/editor.css: Text (T), Callout (K), Step (N) buttons, Size select (image pixels), dblclick with Select edits text, Ctrl+Z inside the field is the field's own undo; one undo step per finished text edit.
 Verified in the worktree: npm test 50/50 (14 new in labels.test.ts), npm run build clean. Live app checks left to the coordinator.
+
+Live 2026-12-05: text typed and committed with Esc; double-click with Select reopened it for editing and replaced the text; font size change applied to the selected text. Callout drawn by dragging from target to bubble; its tail tip dragged from (520,360) to (560,390). Three steps numbered 1-3; deleting the first renumbered the others 1 and 2. All survived close and reopen.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Text boxes, callouts with a movable tail, and self-numbering steps. Verified live.
+<!-- SECTION:FINAL_SUMMARY:END -->

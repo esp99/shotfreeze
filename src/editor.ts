@@ -203,8 +203,9 @@ function requestRender() {
  * drawing stays sharp on scaled displays (one canvas pixel per screen pixel). */
 function resizeCanvas() {
   const ratio = pixelRatio();
-  const width = Math.max(1, Math.round(stage.clientWidth * ratio));
-  const height = Math.max(1, Math.round(stage.clientHeight * ratio));
+  const view = viewSize();
+  const width = Math.max(1, Math.round(view.width * ratio));
+  const height = Math.max(1, Math.round(view.height * ratio));
   if (canvas.width !== width || canvas.height !== height) {
     canvas.width = width;
     canvas.height = height;
@@ -213,7 +214,16 @@ function resizeCanvas() {
   requestRender();
 }
 
-const viewSize = (): Size => ({ width: stage.clientWidth, height: stage.clientHeight });
+/**
+ * The stage's size in CSS pixels, with fractions. On a scaled display the stage can be,
+ * say, 546.67 CSS pixels high (820 device pixels); `clientHeight` would round that to
+ * 547, the canvas buffer would get 821 rows, and the browser would squeeze them into
+ * 820, blurring the image slightly even at 100%.
+ */
+const viewSize = (): Size => {
+  const box = stage.getBoundingClientRect();
+  return { width: box.width, height: box.height };
+};
 
 function render() {
   const ratio = pixelRatio();

@@ -79,7 +79,11 @@ public static class CaptureTest {
   // Counts pixels whose ARGB differs, over the area both bitmaps share. LockBits reads
   // the raw pixels in one go; GetPixel is far too slow for a whole screen.
   // DiffBox holds the bounding box of the differing pixels (left, top, right, bottom).
+  // GDI+ CopyFromScreen (the reference grab) turns the screen colour RGB(13,11,12) into
+  // transparent black, whatever the bitmap format; plain GDI GetPixel reads it correctly.
+  // Such pixels count as matching when the capture has exactly that colour.
   public static int[] DiffBox = new int[4];
+  const int GdiPlusKeyColour = unchecked((int)0xFF0D0B0C);
   public static long CountDifferences(System.Drawing.Bitmap a, System.Drawing.Bitmap b) {
     DiffBox = new[] { int.MaxValue, int.MaxValue, -1, -1 };
     int w = Math.Min(a.Width, b.Width), h = Math.Min(a.Height, b.Height);
@@ -92,7 +96,7 @@ public static class CaptureTest {
     for (int y = 0; y < h; y++) {
       Marshal.Copy(da.Scan0 + y * da.Stride, rowA, 0, w);
       Marshal.Copy(db.Scan0 + y * db.Stride, rowB, 0, w);
-      for (int x = 0; x < w; x++) if (rowA[x] != rowB[x]) {
+      for (int x = 0; x < w; x++) if (rowA[x] != rowB[x] && !(rowA[x] == GdiPlusKeyColour && rowB[x] == 0)) {
         differing++;
         DiffBox[0] = Math.Min(DiffBox[0], x); DiffBox[1] = Math.Min(DiffBox[1], y);
         DiffBox[2] = Math.Max(DiffBox[2], x); DiffBox[3] = Math.Max(DiffBox[3], y);

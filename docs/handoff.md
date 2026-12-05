@@ -1,20 +1,21 @@
 # Handoff
 
-- Done: TASK-4 (region overlay; owner accepted, Enter only), TASK-26 (Esc steps back; owner tested), TASK-5 (window capture), TASK-8 (library), TASK-9 (editor foundation).
-- Merged into main, waiting on the live check in the app: TASK-10 (crop), TASK-11 (shapes), TASK-12 (text, callouts, steps), TASK-13 (blur, pixelate, highlight), TASK-14 (copy and export), TASK-23 (image loaded in CORS mode so canvases stay readable). They were built in parallel by agents in worktrees and pass `npm test` (101), `npm run build`, `cargo test` (23), and `cargo build`; nothing in them has run in the app yet. Each task's notes hold its live checklist.
-- TASK-6 (full-screen) has F and A verified; its AC #3 and TASK-19 need a monitor at 150%. The owner allowed changing one monitor's scaling for that.
-- Verified on Windows 11 in `tauri dev`, on both monitors at 100% scaling: DISPLAY4 (primary, at 0,0) and DISPLAY1 (at -1920,0). Region, monitor, window, control, spanning-window, and maximised-window captures match a GDI grab pixel for pixel. The all-monitors capture stitches correctly; the only differences were live screen content.
-- Scaled displays are untested for everything (TASK-19).
+- Done: TASK-4, TASK-5, TASK-6, TASK-8, TASK-9, TASK-10 to TASK-14, TASK-19, TASK-23, TASK-26. Milestone m-1 (capture) and the editor tools in m-2 are verified live.
+- Verified on Windows 11 in `tauri dev` with DISPLAY1 (left, at -1920,0) at 150% and DISPLAY4 (primary, at 0,0) at 100%: region, monitor, window and control captures on the scaled monitor match a GDI grab pixel for pixel; the all-monitors capture stitches correctly. The owner checked the overlay on the scaled monitor by eye (sharp; size label, handles and loupe line up).
+- Editor checks ran through the DevTools protocol (`.operator\live-editor-*.mjs`, not committed): every tool drawn and edited, crop, close and reopen, Copy and Export. At 100% the editor, the clipboard image and the exported PNG are identical, also on the 150% monitor after fixing the canvas sizing there (the buffer had one row too many, so the browser blurred it slightly).
+- Next for the editor: TASK-28 (spike: friendlier look and feel, with HTML prototypes for the owner to choose from) and TASK-27 (image jumps when the Crop tool opens at narrow widths).
 - Editor follow-ups in the backlog: TASK-24 (flush edits when quitting from the tray), TASK-25 (arrow-key nudging and multi-select).
 - `src-tauri\target\release\snapshot-manager.exe` is only as current as the last `npm.cmd run tauri build`; use `tauri dev` to test current code.
 - `scripts\capture-test.ps1` checks one capture end to end and prints PASS or CHECK. It presses Print Screen, makes the selection with simulated input, and compares the saved PNG with a GDI grab. On CHECK it says where the differences are and saves the reference image to `.operator\`.
   - Modes: `-Mode Region` (default; drag between physical pixel corners, for example `-Left -1700 -Top 300 -Right -1101 -Bottom 700`), `-Mode Monitor -Left x -Top y` (F), `-Mode All` (A), and `-Mode Window -Left x -Top y [-Control]` (click the window, or with Ctrl the control, at that point).
   - It needs the app running with Print Screen as the hotkey. Its captures go into the library in use, so point `SNAPSHOT_MANAGER_LIBRARY` at a test folder or delete them afterwards.
   - Live screen content, such as a terminal's spinner or the clock, shows up as small differences.
+  - GDI+ `CopyFromScreen` (the reference) reads the colour RGB(13,11,12) as transparent black; the script counts that case as matching.
 - Testing tips:
   - A simulated key press (`keybd_event` from PowerShell) reaches the app's hotkey. `RegisterHotKey` called from a sandboxed shell may not see the app's registrations, so don't use it to probe for conflicts.
   - The tray icon sits in the hidden-icons area; UI Automation finds it by the name "Snapshot Manager". Starting the exe a second time brings the main window forward.
   - Scripts that read window positions must set per-monitor DPI awareness to get physical pixels.
+  - The export Save dialog is a child of the editor window in UI Automation, and its File name box was not found by name or id; ask the owner to save, or find another route.
   - To drive the web pages without moving the mouse, start the app with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222` and use the DevTools protocol (the TASK-9 checks did this). `window.__TAURI_INTERNALS__.invoke('open_capture', { id })` from the main page opens an editor. Close windows with `WM_CLOSE`, as the title bar does; the page itself may not close its window.
 - In `tauri dev`, the first page loads after Vite starts are slow, by several seconds. The first capture then takes that long to show its overlay, and the main window can stay blank meanwhile. The release build doesn't do this.
 - The Print Screen conflict is checked only when the app starts or the hotkey is changed. After changing the Windows setting, restart the app.

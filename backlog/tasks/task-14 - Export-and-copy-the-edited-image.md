@@ -1,11 +1,11 @@
 ---
 id: TASK-14
 title: Export and copy the edited image
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-05T07:48:32Z'
-updated_date: '2026-12-05T20:23:14Z'
+updated_date: '2026-12-05T21:06:49Z'
 labels:
   - editor
 milestone: m-2
@@ -24,9 +24,9 @@ The edited result has to leave the app: pasted into chats and documents or saved
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Copy puts the flattened edited image on the clipboard
-- [ ] #2 Export saves a PNG that matches what the editor shows at 100% zoom
-- [ ] #3 Export does not modify the stored original or edits
+- [x] #1 Copy puts the flattened edited image on the clipboard
+- [x] #2 Export saves a PNG that matches what the editor shows at 100% zoom
+- [x] #3 Export does not modify the stored original or edits
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -48,4 +48,12 @@ Implementation (worktree branch):
 - Editor: Copy and Export… buttons in a new toolbar group; Ctrl+C / Ctrl+S (ignored when an input/select/textarea/contenteditable has focus); feedback in #save-status ('Copying…', 'Copied to the clipboard', 'Exporting…', 'Exported to <path>', 'Export cancelled', 'Could not copy/export: <error>' in the failed style). Export uses currentDocument() (what the editor shows) and never calls the autosaver, so edits.json and original.png are not written. Crop: editor passes no crop yet; TASK-10 passes the document's crop as the third argument of renderEditedImage.
 
 Verification in the worktree (no live app run, per coordination): npm test 42/42 (6 new exportArea tests: whole image, exact crop, fractional edges snap outwards, backwards crop, clamping, empty/outside/NaN fallback); npm run build clean; cargo test 22/22 (new: suggested file name, .png extension rules, library-folder detection incl. '..' and sibling 'library2'); cargo build clean, no warnings. All three ACs need the live Windows check (clipboard paste, PNG vs editor at 100%, hashes of original.png/edits.json before and after export).
+
+Live 2026-12-05: Copy put a 600x401 image on the clipboard; Export… through the save dialog (suggested 'Snapshot 2026-12-05 215108.png') wrote the PNG. With the editor at 100% on the 150% monitor, editor screenshot, clipboard image and exported PNG are identical (0 of 240,600 px differ). With a crop (480x340, on the 100% monitor) the copy matches the screen except 2 px differing by 1 level at an arrowhead edge. original.png and edits.json hashes unchanged by export. Found and fixed on the way: on scaled displays the editor canvas buffer was sized from the rounded clientHeight (821 rows shown in 820 device px), so the browser resampled it and the editor at 100% was slightly soft; viewSize() now uses the fractional getBoundingClientRect size. Before the fix 116,272 px differed by up to 149 levels.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Copy and Export… flatten the original plus annotations (and the crop) at native resolution; export goes through a Rust save dialog and never touches the stored original or edits. Verified live pixel for pixel against the editor at 100%, including on a 150% display after fixing the editor canvas sizing there.
+<!-- SECTION:FINAL_SUMMARY:END -->

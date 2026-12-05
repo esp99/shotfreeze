@@ -1,9 +1,11 @@
 ---
 id: TASK-19
 title: Verify region capture on scaled displays
-status: To Do
-assignee: []
+status: Done
+assignee:
+  - '@claude'
 created_date: '2026-12-05T10:57:12Z'
+updated_date: '2026-12-05T20:59:46Z'
 labels:
   - capture
 milestone: m-1
@@ -22,7 +24,21 @@ Moved out of TASK-4 (its former AC #5). The overlay works in physical pixels and
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 On a monitor at 150% scaling, a region capture matches the screen pixel for pixel (scripts/capture-test.ps1 prints PASS)
-- [ ] #2 With one monitor at 100% and the other at 150%, each overlay covers its whole monitor exactly and the frozen image is sharp
-- [ ] #3 Live dimensions, handles, and loupe positions line up with the screen pixels on the scaled monitor
+- [x] #1 On a monitor at 150% scaling, a region capture matches the screen pixel for pixel (scripts/capture-test.ps1 prints PASS)
+- [x] #2 With one monitor at 100% and the other at 150%, each overlay covers its whole monitor exactly and the frozen image is sharp
+- [x] #3 Live dimensions, handles, and loupe positions line up with the screen pixels on the scaled monitor
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-05, DISPLAY1 at 150%, DISPLAY4 at 100%: region 600x401 and 902x990 on the scaled monitor PASS (0 px differ). Overlays reported by the script at -1920,0 1920x1080 and 0,0 1920x1080, i.e. each covers its monitor exactly in physical pixels; the owner confirmed the frozen image looks sharp. AC #3 (size label, handles, loupe alignment) still needs the owner's eye check.
+
+Owner checked by eye on the 150% monitor: live dimensions, handles, and loupe line up with the screen pixels.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Region capture verified on mixed scaling (DISPLAY1 at 150%, DISPLAY4 at 100%): scripted region captures on the scaled monitor match a GDI grab pixel for pixel, each overlay covers its monitor exactly, and the owner confirmed the frozen image is sharp and the size label, handles and loupe line up. No code changes were needed; scripts/capture-test.ps1 now ignores a GDI+ reference-grab quirk (RGB 13,11,12 read as transparent black).
+<!-- SECTION:FINAL_SUMMARY:END -->
