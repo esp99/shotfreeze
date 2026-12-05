@@ -1,11 +1,11 @@
 ---
 id: TASK-9
 title: Editor foundation with non-destructive edits
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-05T07:48:18Z'
-updated_date: '2026-12-05T12:44:35Z'
+updated_date: '2026-12-05T13:34:48Z'
 labels:
   - editor
 milestone: m-2
@@ -24,11 +24,11 @@ Every annotation tool builds on this. Annotations must stay editable after closi
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Editor displays a capture with zoom and pan
-- [ ] #2 Annotations are objects that can be selected, moved, resized, restyled, and deleted
-- [ ] #3 Undo and redo cover every edit
-- [ ] #4 Closing and reopening a capture restores all annotations as editable objects
-- [ ] #5 Colour and stroke width choices persist between sessions
+- [x] #1 Editor displays a capture with zoom and pan
+- [x] #2 Annotations are objects that can be selected, moved, resized, restyled, and deleted
+- [x] #3 Undo and redo cover every edit
+- [x] #4 Closing and reopening a capture restores all annotations as editable objects
+- [x] #5 Colour and stroke width choices persist between sessions
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -71,4 +71,20 @@ Still needs live verification in the Windows app:
 5. Pick a colour and width, close the editor, quit the app from the tray, restart, open any capture: new annotations use the last colour and width (settings.json editorStyle).
 
 Correction: AC #3 left unchecked after all. The undo/redo logic is unit-tested for every edit kind, but the editor's wiring (keyboard, buttons, drag commits) is only verifiable in the live app, so all five ACs await the live check.
+
+Live verification 2026-12-05 by the coordinating agent, in tauri dev, driving the editor through WebView2's DevTools protocol (synthetic input to the page; the OS cursor is not moved):
+- 1920x1080 capture at 61% fit (and a 500x300 one at 100%). Drawing a rectangle and an arrow autosaved edits.json (version 1, image-pixel coordinates).
+- Select tool: moving and resizing from the SE handle matched the expected image-pixel deltas; width 12 and colour #00ff00 restyled the rectangle; the Delete key deleted it.
+- Ctrl+Z walked back through every edit to an empty document; Ctrl+Y redid them all; the Undo button worked.
+- Ctrl+1, Ctrl+= and Ctrl+0 gave 100% -> 150% -> fit (61%). Ctrl+wheel zoomed 100% -> 162%. Dragging empty canvas and the wheel both pan.
+- Closing through WM_CLOSE (the title bar X) right after drawing an arrow saved it. Reopening showed '3 annotations loaded', the image and annotations were drawn, a reopened rectangle could be selected and deleted, and undo worked after reopening.
+- After an app restart, the style controls came back as #00ff00 / 12, from settings.json editorStyle.
+- original.png's SHA-256 was unchanged throughout.
+Not verified: sharpness on a scaled display (no scaled monitor here). Fractional image coordinates are stored (e.g. x 762.74); fine for rendering and export.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Editor foundation (built by a subagent in a worktree, merged, then verified live). The canvas editor has zoom and pan, Select/Rectangle/Arrow, move, resize, restyle, delete, and undo/redo. edits.json is version 1 with original-image pixel coordinates, autosaved 500 ms after each change and on close. original.png is never written. The colour and width persist in settings.json. Pure logic is in src/editor/ with 36 node tests (npm test). Live checks passed for every AC (see notes). Follow-ups, not tracked yet: quitting from the tray within 500 ms of an edit could lose it; export and blur (TASK-13/14) need CORS on the snapshot protocol to read pixels back; sharpness on a scaled display is unverified.
+<!-- SECTION:FINAL_SUMMARY:END -->

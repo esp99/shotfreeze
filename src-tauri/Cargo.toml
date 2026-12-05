@@ -22,6 +22,13 @@ xcap = "0.9"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"
+# Win32 bindings for listing windows (window_list.rs). Same version xcap already uses,
+# so it adds no second copy; each feature switches on one group of APIs.
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Dwm",
+  "Win32_UI_WindowsAndMessaging",
+] }
 
 # Optimise dependencies even in debug builds. PNG encoding and screen capture are
 # many times slower unoptimised, which would make `tauri dev` feel sluggish.

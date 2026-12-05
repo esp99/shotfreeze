@@ -9,6 +9,7 @@ mod overlay;
 mod protocol;
 mod settings;
 mod tray;
+mod window_list;
 
 use hotkey::HotkeyStatus;
 use library::{CaptureLibrary, CaptureMetadata};
@@ -221,6 +222,7 @@ fn main() {
             overlay::overlay_confirm,
             overlay::overlay_confirm_monitor,
             overlay::overlay_confirm_all,
+            overlay::overlay_confirm_window,
             overlay::overlay_cancel,
             load_edits,
             save_edits,

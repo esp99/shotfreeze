@@ -9,6 +9,8 @@
 #   Region   drag from (Left, Top) to (Right, Bottom)                      (default)
 #   Monitor  point at (Left, Top) and press F: the whole monitor under the pointer
 #   All      press A: every monitor stitched into one image
+#   Window   point at (Left, Top) and click: the topmost window there, by its visible frame.
+#            With -Control, hold Ctrl to capture the control (child window) there instead.
 #
 # Requirements: the app is running (npm.cmd run tauri dev, or the installed app) with
 # Print Screen as its capture hotkey, and the screen is not changing during the test.
@@ -17,14 +19,17 @@
 #   scripts\capture-test.ps1 -Left -1700 -Top 300 -Right -1101 -Bottom 700   # region, left monitor
 #   scripts\capture-test.ps1 -Mode Monitor -Left -1000 -Top 500               # left monitor
 #   scripts\capture-test.ps1 -Mode All
+#   scripts\capture-test.ps1 -Mode Window -Left 900 -Top 500
 param(
-  [ValidateSet('Region', 'Monitor', 'All')] [string]$Mode = 'Region',
+  [ValidateSet('Region', 'Monitor', 'All', 'Window')] [string]$Mode = 'Region',
   [int]$Left = 200, [int]$Top = 150, [int]$Right = 699, [int]$Bottom = 449,
   # Defaults to the app's library, or the folder in SNAPSHOT_MANAGER_LIBRARY if set.
   [string]$Library = $(if ($env:SNAPSHOT_MANAGER_LIBRARY) { $env:SNAPSHOT_MANAGER_LIBRARY } else { "$env:LOCALAPPDATA\local.snapshotmanager.desktop\library" }),
   [string]$Out = (Join-Path (Split-Path $PSScriptRoot -Parent) '.operator'),
   # Stop once the overlay is visible, without selecting anything (press Esc to close it).
-  [switch]$KeepOverlay
+  [switch]$KeepOverlay,
+  # Window mode: hold Ctrl and expect the control under the pointer rather than the window.
+  [switch]$Control
 )
 $ErrorActionPreference = 'Stop'
 
@@ -96,6 +101,22 @@ public static class CaptureTest {
     a.UnlockBits(da); b.UnlockBits(db);
     return differing;
   }
+  [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
+  [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint flags);
+  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int attribute, out RECT r, int size);
+  // The visible frame of the top-level window at a point (DWMWA_EXTENDED_FRAME_BOUNDS = 9).
+  public static int[] WindowBoundsAt(int x, int y) {
+    var root = GetAncestor(WindowFromPoint(new POINT { X = x, Y = y }), 2);
+    RECT r; DwmGetWindowAttribute(root, 9, out r, Marshal.SizeOf(typeof(RECT)));
+    var title = new StringBuilder(256); GetWindowText(root, title, 256);
+    WindowTitle = title.ToString();
+    return new[] { r.L, r.T, r.R - r.L, r.B - r.T };
+  }
+  public static string WindowTitle = "";
+  public static int[] ControlBoundsAt(int x, int y) {
+    RECT r; GetWindowRect(WindowFromPoint(new POINT { X = x, Y = y }), out r);
+    return new[] { r.L, r.T, r.R - r.L, r.B - r.T };
+  }
   public static int ScalePercentAt(int x, int y) {
     var p = new POINT { X = x, Y = y }; uint dx, dy;
     GetDpiForMonitor(MonitorFromPoint(p, 2), 0, out dx, out dy);
@@ -133,6 +154,11 @@ switch ($Mode) {
   'Region' { $width = $Right - $Left + 1; $height = $Bottom - $Top + 1 }
   'Monitor' { $Left, $Top, $width, $height = [CaptureTest]::MonitorBoundsAt($pointX, $pointY) }
   'All' { $Left, $Top, $width, $height = [CaptureTest]::VirtualScreen() }
+  'Window' {
+    $Left, $Top, $width, $height = [CaptureTest]::WindowBoundsAt($pointX, $pointY)
+    "window under the pointer: '$([CaptureTest]::WindowTitle)'"
+    if ($Control) { $Left, $Top, $width, $height = [CaptureTest]::ControlBoundsAt($pointX, $pointY) }
+  }
 }
 "testing $Mode ${width}x${height} at $Left,$Top on a monitor at $([CaptureTest]::ScalePercentAt($pointX, $pointY))% scaling"
 [CaptureTest]::SetCursorPos($pointX, $pointY) | Out-Null
@@ -165,6 +191,15 @@ if ($Mode -eq 'Region') {
   Start-Sleep -Milliseconds 200
   (Get-ScreenGrab ($Left - 60) ($Top - 60) ($width + 260) ($height + 260)).Save("$Out\overlay-during-drag.png")
   [CaptureTest]::mouse_event(0x04, 0, 0, 0, [IntPtr]::Zero)                                  # left button up
+} elseif ($Mode -eq 'Window') {
+  # Nudge the pointer so the overlay sees a move and highlights the window, then click.
+  if ($Control) { [CaptureTest]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 100 }   # Ctrl down
+  [CaptureTest]::SetCursorPos($pointX + 1, $pointY) | Out-Null; Start-Sleep -Milliseconds 100
+  [CaptureTest]::SetCursorPos($pointX, $pointY) | Out-Null; Start-Sleep -Milliseconds 200
+  (Get-ScreenGrab ($Left - 40) ($Top - 40) ($width + 80) ($height + 80)).Save("$Out\overlay-window-hover.png")
+  [CaptureTest]::mouse_event(0x02, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 50
+  [CaptureTest]::mouse_event(0x04, 0, 0, 0, [IntPtr]::Zero)
+  if ($Control) { [CaptureTest]::keybd_event(0x11, 0, 2, [IntPtr]::Zero) }                       # Ctrl up
 } else {
   [CaptureTest]::SetCursorPos($pointX, $pointY) | Out-Null; Start-Sleep -Milliseconds 100
   Send-Key $(if ($Mode -eq 'Monitor') { 0x46 } else { 0x41 })                              # F or A

@@ -6,7 +6,9 @@
 // whatever the display scaling. Mouse positions arrive in CSS pixels and are converted
 // with `framePixelsPerCssPixel()`.
 //
-// Releasing the mouse captures right away. Holding Shift while releasing keeps the
+// Hovering highlights the window under the pointer (with Ctrl held, the control under it)
+// and a click captures it; Shift-click turns it into an adjustable selection instead.
+// Releasing the mouse after a drag captures right away. Holding Shift while releasing keeps the
 // selection on screen with handles for adjusting; Enter, Tab, or a double-click then
 // captures. F captures the whole monitor under the pointer and A all monitors as one
 // image. Esc cancels the whole capture at any point.
@@ -14,12 +16,39 @@ import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 
+/** A rectangle in physical desktop pixels (the primary monitor's top-left is 0,0). */
+interface DesktopRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+interface ScreenWindow {
+  title: string;
+  bounds: DesktopRect;
+  controls: DesktopRect[];
+}
+
 interface OverlayFrame {
   sessionId: number;
   width: number;
   height: number;
   scaleFactor: number;
+  /** This monitor's top-left corner in desktop pixels. */
+  x: number;
+  y: number;
   frameUrl: string;
+  /** Every window on screen when the capture started, topmost first. */
+  windows: ScreenWindow[];
+}
+
+/** The window (or control inside it) that a click would capture. */
+interface HoverTarget {
+  sessionId: number;
+  window: number;
+  control: number | null;
+  bounds: DesktopRect;
 }
 
 /** Inclusive pixel bounds: a 1×1 selection has left === right. */
@@ -70,6 +99,8 @@ let loadingSessionId = 0;
 
 let mode: Mode = { kind: 'idle' };
 let selection: Selection | null = null;
+/** Shared by all overlays: the one under the pointer works it out and tells the others. */
+let hover: HoverTarget | null = null;
 let pointer: PixelPoint | null = null;
 let pointerClient = { x: 0, y: 0 };
 let renderQueued = false;
@@ -137,6 +168,63 @@ function handleAt(clientX: number, clientY: number): Handle | null {
   return null;
 }
 
+// ---- Window hover ----
+
+function rectContains(r: DesktopRect, x: number, y: number): boolean {
+  return x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
+}
+
+/**
+ * The window under a frame pixel: the topmost one containing it. With `wantControl`,
+ * the smallest control of that window under the pixel instead, if there is one.
+ */
+function targetAt(p: PixelPoint, wantControl: boolean): HoverTarget | null {
+  if (!frame) return null;
+  const x = p.x + frame.x;
+  const y = p.y + frame.y;
+  const index = frame.windows.findIndex((w) => rectContains(w.bounds, x, y));
+  if (index < 0) return null;
+  const window = frame.windows[index];
+  let control: number | null = null;
+  if (wantControl) {
+    let smallest = Infinity;
+    window.controls.forEach((rect, i) => {
+      const area = rect.width * rect.height;
+      if (rectContains(rect, x, y) && area < smallest) {
+        smallest = area;
+        control = i;
+      }
+    });
+  }
+  const bounds = control === null ? window.bounds : window.controls[control];
+  return { sessionId: frame.sessionId, window: index, control, bounds };
+}
+
+function sameTarget(a: HoverTarget | null, b: HoverTarget | null): boolean {
+  return a?.sessionId === b?.sessionId && a?.window === b?.window && a?.control === b?.control;
+}
+
+/** Recomputes the hovered window and tells the other overlays when it changes. */
+function updateHover(ctrlHeld: boolean) {
+  const next = pointer && (mode.kind === 'idle' || mode.kind === 'drawing') ? targetAt(pointer, ctrlHeld) : null;
+  if (sameTarget(next, hover)) return;
+  hover = next;
+  emit('overlay-hover', { from: windowLabel, target: next });
+  requestRender();
+}
+
+/** The hovered rectangle in this frame's pixels, as an inclusive selection. */
+function hoverInFrame(target: HoverTarget): Selection {
+  const left = target.bounds.x - frame!.x;
+  const top = target.bounds.y - frame!.y;
+  return { left, top, right: left + target.bounds.width - 1, bottom: top + target.bounds.height - 1 };
+}
+
+function hoverFitsThisMonitor(target: HoverTarget): boolean {
+  const s = hoverInFrame(target);
+  return s.left >= 0 && s.top >= 0 && s.right < frame!.width && s.bottom < frame!.height;
+}
+
 const HANDLE_CURSORS: Record<Handle, string> = {
   n: 'ns-resize',
   s: 'ns-resize',
@@ -170,6 +258,7 @@ async function loadSession() {
   framePixels = pixels;
   mode = { kind: 'idle' };
   selection = null;
+  hover = null;
   pointer = null;
   screenCanvas.width = next.width;
   screenCanvas.height = next.height;
@@ -187,6 +276,7 @@ function resetAfterCapture() {
   framePixels = null;
   mode = { kind: 'idle' };
   selection = null;
+  hover = null;
   pointer = null;
   loupe.hidden = true;
   screen.clearRect(0, 0, screenCanvas.width, screenCanvas.height);
@@ -206,6 +296,12 @@ function confirmSelection() {
 function captureFullScreen(which: 'monitor' | 'all') {
   if (!frame) return;
   invoke(which === 'monitor' ? 'overlay_confirm_monitor' : 'overlay_confirm_all', { sessionId: frame.sessionId });
+  resetAfterCapture();
+}
+
+function captureHoveredWindow(target: HoverTarget) {
+  if (!frame) return;
+  invoke('overlay_confirm_window', { sessionId: frame.sessionId, window: target.window, control: target.control });
   resetAfterCapture();
 }
 
@@ -241,6 +337,15 @@ function render() {
     screen.rect(selection.left, selection.top, width, height);
     screen.fill('evenodd');
     drawSelectionFrame(selection, scale);
+  } else if (hover && hover.sessionId === frame.sessionId) {
+    const highlighted = hoverInFrame(hover);
+    const { width, height } = selectionSize(highlighted);
+    screen.beginPath();
+    screen.rect(0, 0, frame.width, frame.height);
+    screen.rect(highlighted.left, highlighted.top, width, height);
+    screen.fill('evenodd');
+    drawSelectionFrame(highlighted, scale, hoverLabel(hover));
+    if (pointer && mode.kind === 'idle') drawCrosshair(pointer);
   } else {
     screen.fillRect(0, 0, frame.width, frame.height);
     if (pointer && mode.kind === 'idle') drawCrosshair(pointer);
@@ -250,7 +355,14 @@ function render() {
   updateHint();
 }
 
-function drawSelectionFrame(s: Selection, scale: number) {
+function hoverLabel(target: HoverTarget): string {
+  const title = frame?.windows[target.window]?.title.trim() || 'Untitled window';
+  const shortTitle = title.length > 60 ? `${title.slice(0, 57)}…` : title;
+  const size = `${target.bounds.width} × ${target.bounds.height}`;
+  return target.control === null ? `${shortTitle} · ${size}` : `Control in ${shortTitle} · ${size}`;
+}
+
+function drawSelectionFrame(s: Selection, scale: number, label?: string) {
   const { width, height } = selectionSize(s);
   const line = Math.max(1, Math.round(scale));
   // The border sits just outside the selection so it never covers captured pixels.
@@ -269,20 +381,21 @@ function drawSelectionFrame(s: Selection, scale: number) {
       screen.strokeRect(x, y, size, size);
     }
   }
-  drawSizeLabel(s, scale);
+  drawSizeLabel(s, scale, label);
 }
 
-function drawSizeLabel(s: Selection, scale: number) {
+function drawSizeLabel(s: Selection, scale: number, label?: string) {
   const { width, height } = selectionSize(s);
-  const text = `${width} × ${height}`;
+  const text = label ?? `${width} × ${height}`;
   screen.font = `${12 * scale}px "Segoe UI", sans-serif`;
   const padding = 5 * scale;
   const boxWidth = screen.measureText(text).width + padding * 2;
   const boxHeight = 20 * scale;
   const gap = 6 * scale;
-  // Above the selection if there is room, otherwise just inside its top edge.
+  // Above the selection if there is room, otherwise just inside its top edge (and
+  // never off this monitor, for a window that starts on another one).
   let y = s.top - boxHeight - gap;
-  if (y < 0) y = s.top + gap;
+  if (y < 0) y = Math.max(s.top, 0) + gap;
   const x = clamp(s.left, 0, frame!.width - boxWidth);
   screen.fillStyle = 'rgba(20, 22, 26, 0.85)';
   screen.fillRect(x, y, boxWidth, boxHeight);
@@ -370,7 +483,7 @@ function colourAt(p: PixelPoint): string {
 function updateHint() {
   hint.textContent =
     mode.kind === 'idle'
-      ? 'Drag to select an area · Shift while releasing to adjust · F full screen · A all monitors · Esc to cancel'
+      ? 'Click a window to capture it (hold Ctrl for a control) · Drag to select an area · Shift to adjust · F full screen · A all monitors · Esc to cancel'
       : mode.kind === 'drawing'
         ? ''
         : 'Drag the edges to adjust · Enter or Tab to capture · Esc to cancel';
@@ -425,9 +538,16 @@ screenCanvas.addEventListener('pointermove', (event) => {
   pointer = pixelAt(event.clientX, event.clientY);
 
   switch (mode.kind) {
+    case 'idle':
+      updateHover(event.ctrlKey);
+      break;
     case 'drawing': {
       const distance = Math.hypot(event.clientX - mode.startClientX, event.clientY - mode.startClientY);
-      if (distance >= DRAG_THRESHOLD) mode.moved = true;
+      if (distance >= DRAG_THRESHOLD && !mode.moved) {
+        mode.moved = true;
+        hover = null; // a drag means a region, not the window under the pointer
+        emit('overlay-hover', { from: windowLabel, target: null });
+      }
       if (mode.moved) selection = selectionBetween(mode.anchor, pointer);
       break;
     }
@@ -474,9 +594,19 @@ screenCanvas.addEventListener('pointerup', (event) => {
   switch (mode.kind) {
     case 'drawing':
       if (!mode.moved || !selection) {
-        // A plain click selects nothing (window capture by clicking comes in TASK-5).
+        // A click captures the highlighted window. Shift-click makes it an adjustable
+        // selection instead, when the window lies on this monitor.
+        const target = hover;
         selection = null;
         mode = { kind: 'idle' };
+        if (target && event.shiftKey && hoverFitsThisMonitor(target)) {
+          selection = hoverInFrame(target);
+          hover = null;
+          mode = { kind: 'adjusting' };
+        } else if (target) {
+          captureHoveredWindow(target);
+          return;
+        }
       } else if (event.shiftKey) {
         mode = { kind: 'adjusting' };
       } else {
@@ -507,7 +637,15 @@ screenCanvas.addEventListener('pointerleave', () => {
 
 window.addEventListener('contextmenu', (event) => event.preventDefault());
 
+// Pressing or releasing Ctrl switches between the window and the control under the
+// pointer. Keys reach the focused overlay, which may not be the one under the pointer,
+// so the change is broadcast and the overlay that has the pointer reacts.
+window.addEventListener('keyup', (event) => {
+  if (event.key === 'Control') emit('overlay-ctrl', false);
+});
+
 window.addEventListener('keydown', (event) => {
+  if (event.key === 'Control' && !event.repeat) emit('overlay-ctrl', true);
   const plainKey = !event.ctrlKey && !event.altKey && !event.metaKey;
   if (event.key === 'Escape') {
     cancelCapture();
@@ -528,6 +666,14 @@ await listen<string>('overlay-selection-started', (event) => {
     mode = { kind: 'idle' };
     requestRender();
   }
+});
+await listen<{ from: string; target: HoverTarget | null }>('overlay-hover', (event) => {
+  if (event.payload.from === windowLabel) return;
+  hover = event.payload.target;
+  requestRender();
+});
+await listen<boolean>('overlay-ctrl', (event) => {
+  if (pointer && mode.kind === 'idle') updateHover(event.payload);
 });
 await listen('overlay-session', () => loadSession());
 await loadSession();

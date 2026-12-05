@@ -3777,6 +3777,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tempfile",
  "uuid",
+ "windows",
  "winreg",
  "xcap",
 ]

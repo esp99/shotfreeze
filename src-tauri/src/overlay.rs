@@ -2,16 +2,18 @@
 //!
 //! Flow of one capture:
 //!
-//! 1. `start_capture` freezes every monitor (`capture::freeze_all_monitors`) and stores
-//!    the frames in a `CaptureSession`.
+//! 1. `start_capture` freezes every monitor (`capture::freeze_all_monitors`), lists the
+//!    windows on screen (`window_list`), and stores both in a `CaptureSession`.
 //! 2. One borderless, always-on-top window per monitor (`overlay-0`, `overlay-1`, ...)
 //!    is placed exactly over that monitor. The windows are kept hidden between captures
 //!    and reused, so the overlay appears quickly.
 //! 3. Each overlay page (`src/overlay.ts`) asks for its frame with `overlay_session`,
 //!    downloads the pixels from the `snapshot` protocol, draws them, and calls
 //!    `overlay_ready`. Once every overlay is ready they are all shown together.
-//! 4. The user selects a region. `overlay_confirm` cuts it out of the frozen frame and
-//!    saves it to the library; `overlay_cancel` (Esc) throws the frames away.
+//! 4. The user selects a region (`overlay_confirm`), clicks a highlighted window
+//!    (`overlay_confirm_window`), or takes a whole monitor or all of them
+//!    (`overlay_confirm_monitor`, `overlay_confirm_all`). The image is cut out of the
+//!    frozen frames and saved to the library; `overlay_cancel` (Esc) throws them away.
 //!
 //! Every overlay page gets the same window size as its monitor in physical pixels, so
 //! its canvas can map one canvas pixel to one captured pixel on any display scaling.
@@ -19,6 +21,7 @@
 use crate::capture::{self, FrozenMonitor, PixelRect};
 use image::RgbaImage;
 use crate::library::CaptureSource;
+use crate::window_list::{self, ScreenWindow};
 use crate::AppState;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -36,6 +39,8 @@ const READY_TIMEOUT: Duration = Duration::from_secs(10);
 struct CaptureSession {
     id: u64,
     monitors: Vec<FrozenMonitor>,
+    /// Windows on screen when the capture started, topmost first.
+    windows: Vec<ScreenWindow>,
     /// One flag per monitor: has that overlay drawn its frame yet?
     ready: Vec<bool>,
     shown: bool,
@@ -61,8 +66,14 @@ pub struct OverlayFrame {
     width: u32,
     height: u32,
     scale_factor: f64,
+    /// The monitor's top-left corner in desktop pixels, to place `windows` on this frame.
+    x: i32,
+    y: i32,
     /// Raw RGBA pixels, row by row, served by `protocol.rs`.
     frame_url: String,
+    /// Every window on screen in desktop pixels, topmost first, for hover highlighting.
+    /// Each overlay gets all of them, so a window spanning two monitors lights up on both.
+    windows: Vec<ScreenWindow>,
 }
 
 /// Starts a capture: freezes the screens and opens the overlays. Runs on a background
@@ -90,6 +101,9 @@ pub fn start_capture(app: &AppHandle) {
 fn open_overlays(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<OverlayState>();
     let monitors = capture::freeze_all_monitors()?;
+    // Listed right after the freeze, while the overlays are still hidden, so the list
+    // matches the frozen frames and doesn't include the overlays themselves.
+    let windows = window_list::visible_windows();
     let session_id = state.next_session_id.fetch_add(1, Ordering::SeqCst) + 1;
     let bounds: Vec<_> = monitors
         .iter()
@@ -100,6 +114,7 @@ fn open_overlays(app: &AppHandle) -> Result<(), String> {
         id: session_id,
         ready: vec![false; monitors.len()],
         monitors,
+        windows,
         shown: false,
     });
 
@@ -229,7 +244,10 @@ pub fn overlay_session(window: WebviewWindow) -> Option<OverlayFrame> {
         width: monitor.width(),
         height: monitor.height(),
         scale_factor: monitor.scale_factor,
+        x: monitor.x,
+        y: monitor.y,
         frame_url: crate::protocol::url(&format!("frame/{}/{index}", session.id)),
+        windows: session.windows.clone(),
     })
 }
 
@@ -365,6 +383,24 @@ pub fn overlay_confirm_all(app: AppHandle, session_id: u64) {
         let desktop = capture::desktop_bounds(monitors).ok_or("No monitors")?;
         let image = capture::compose(monitors, desktop)?;
         Ok((image, CaptureSource::AllMonitors { monitors: monitors.len() as u32 }))
+    });
+}
+
+/// Saves a window the user clicked in the overlay, or one of its controls when
+/// `control` is given. Both are indexes into the session's window list. The image comes
+/// from the frozen frames, so it shows what was on screen, including anything that
+/// overlapped the window, and a window spanning two monitors is stitched from both.
+#[tauri::command]
+pub fn overlay_confirm_window(app: AppHandle, session_id: u64, window: usize, control: Option<usize>) {
+    let Some(session) = finish_session(&app, session_id) else { return };
+    let Some(picked) = session.windows.get(window).cloned() else { return };
+    let bounds = match control {
+        Some(control) => picked.controls.get(control).copied().unwrap_or(picked.bounds),
+        None => picked.bounds,
+    };
+    save_in_background(app, session, move |monitors| {
+        let image = capture::compose(monitors, bounds)?;
+        Ok((image, CaptureSource::Window { title: picked.title }))
     });
 }
 
