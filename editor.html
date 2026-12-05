@@ -9,8 +9,10 @@
     <header id="toolbar">
       <div class="group" role="radiogroup" aria-label="Tool">
         <button type="button" class="tool" data-tool="select" title="Select, move, and resize (V)">Select</button>
-        <button type="button" class="tool" data-tool="rectangle" title="Rectangle (R)">Rectangle</button>
-        <button type="button" class="tool" data-tool="arrow" title="Arrow (A)">Arrow</button>
+        <button type="button" class="tool" data-tool="rectangle" title="Rectangle; hold Shift for a square (R)">Rectangle</button>
+        <button type="button" class="tool" data-tool="ellipse" title="Ellipse; hold Shift for a circle (E)">Ellipse</button>
+        <button type="button" class="tool" data-tool="arrow" title="Arrow; hold Shift for 45° steps (A)">Arrow</button>
+        <button type="button" class="tool" data-tool="line" title="Line; hold Shift for 45° steps (L)">Line</button>
       </div>
       <div class="group">
         <label title="Colour"><input id="style-color" type="color" /></label>
@@ -27,6 +29,10 @@
             <option value="16">16</option>
             <option value="24">24</option>
           </select>
+        </label>
+        <label class="hint" title="Fill rectangles and ellipses with the colour">
+          <input id="style-fill" type="checkbox" />
+          Fill
         </label>
         <button type="button" id="delete" title="Delete the selected annotation (Delete)">Delete</button>
       </div>

@@ -18,7 +18,7 @@ pub const MAX_STROKE_WIDTH: f64 = 64.0;
 pub struct Settings {
     /// Accelerator string such as "PrintScreen" or "Ctrl+Shift+S".
     pub capture_hotkey: String,
-    /// Colour and stroke width the editor uses for new annotations. Remembered so the
+    /// Colour, stroke width, and fill the editor uses for new annotations. Remembered so the
     /// next editing session starts with the last choice.
     pub editor_style: EditorStyle,
 }
@@ -40,6 +40,9 @@ pub struct EditorStyle {
     pub color: String,
     /// Stroke width in image pixels.
     pub stroke_width: f64,
+    /// Whether new rectangles and ellipses are filled with the colour. Missing in
+    /// settings files from before fill existed; `#[serde(default)]` above reads that as false.
+    pub fill: bool,
 }
 
 impl Default for EditorStyle {
@@ -47,6 +50,7 @@ impl Default for EditorStyle {
         EditorStyle {
             color: "#e5484d".to_string(),
             stroke_width: 4.0,
+            fill: false,
         }
     }
 }
@@ -67,6 +71,7 @@ impl EditorStyle {
         Ok(EditorStyle {
             color: self.color.to_ascii_lowercase(),
             stroke_width: self.stroke_width.clamp(MIN_STROKE_WIDTH, MAX_STROKE_WIDTH),
+            fill: self.fill,
         })
     }
 }
@@ -118,11 +123,18 @@ mod tests {
     }
 
     #[test]
+    fn editor_style_from_before_fill_is_not_filled() {
+        let settings: Settings =
+            serde_json::from_str(r##"{ "editorStyle": { "color": "#123456", "strokeWidth": 6 } }"##).unwrap();
+        assert_eq!(settings.editor_style, EditorStyle { color: "#123456".into(), stroke_width: 6.0, fill: false });
+    }
+
+    #[test]
     fn editor_style_survives_saving_and_loading() {
         let dir = temp_config_dir("round-trip");
         let file = SettingsFile::new(&dir);
         let mut settings = file.load();
-        settings.editor_style = EditorStyle { color: "#00aaff".into(), stroke_width: 9.0 };
+        settings.editor_style = EditorStyle { color: "#00aaff".into(), stroke_width: 9.0, fill: true };
         file.save(&settings).unwrap();
 
         let text = fs::read_to_string(dir.join("settings.json")).unwrap();
@@ -133,7 +145,7 @@ mod tests {
 
     #[test]
     fn editor_style_is_validated() {
-        let style = |color: &str, stroke_width: f64| EditorStyle { color: color.into(), stroke_width };
+        let style = |color: &str, stroke_width: f64| EditorStyle { color: color.into(), stroke_width, fill: false };
         assert_eq!(style("#ABCDEF", 500.0).validated().unwrap(), style("#abcdef", MAX_STROKE_WIDTH));
         assert_eq!(style("#000000", 0.0).validated().unwrap(), style("#000000", MIN_STROKE_WIDTH));
         assert!(style("red", 4.0).validated().is_err());

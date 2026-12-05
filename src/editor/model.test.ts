@@ -9,9 +9,12 @@ import {
   parseEdits,
   removeAnnotation,
   replaceAnnotation,
+  isBoxKind,
   restyleAnnotation,
+  sameStyle,
   sanitizeStyle,
   serializeEdits,
+  supportsFill,
 } from './model.ts';
 
 const rectangle: Annotation = {
@@ -102,4 +105,46 @@ test('restyling validates the new values', () => {
   assert.deepEqual(restyled.style, { color: '#abcdef', strokeWidth: 1 });
   assert.deepEqual(restyleAnnotation(rectangle, { color: 'nope' }).style, rectangle.style);
   assert.deepEqual(sanitizeStyle(undefined), DEFAULT_STYLE);
+});
+
+test('lines, ellipses, and fill survive a save and reload', () => {
+  const ellipse: Annotation = {
+    id: 'e1',
+    kind: 'ellipse',
+    x: 5,
+    y: 6,
+    width: 70,
+    height: 30,
+    style: { color: '#0000ff', strokeWidth: 2, fill: true },
+  };
+  const line: Annotation = {
+    id: 'l1',
+    kind: 'line',
+    start: { x: 0, y: 0 },
+    end: { x: 9, y: 9 },
+    style: { color: '#123456', strokeWidth: 5 },
+  };
+  const text = JSON.stringify(serializeEdits({ annotations: [ellipse, line, rectangle] }));
+  const parsed = parseEdits(JSON.parse(text));
+  assert.deepEqual(parsed, { ok: true, document: { annotations: [ellipse, line, rectangle] }, skipped: 0 });
+  // Unfilled shapes do not gain a `fill` field, so their JSON is the same as before fill existed.
+  assert.ok(!text.includes('"fill":false'));
+  assert.equal(EDITS_VERSION, 1);
+});
+
+test('fill is optional, boolean, and only kept when on', () => {
+  const plain = { color: '#000000', strokeWidth: 2 };
+  assert.deepEqual(sanitizeStyle({ ...plain, fill: false }), plain);
+  assert.deepEqual(sanitizeStyle({ ...plain, fill: 'yes' }), plain);
+  assert.deepEqual(sanitizeStyle({ ...plain, fill: true }), { ...plain, fill: true });
+  // The settings file always has `fill`; false must read as "no fill" even over a filled fallback.
+  assert.deepEqual(sanitizeStyle({ ...plain, fill: false }, { ...DEFAULT_STYLE, fill: true }), plain);
+  const filled = restyleAnnotation(rectangle, { fill: true });
+  assert.equal(filled.style.fill, true);
+  assert.equal(restyleAnnotation(filled, { color: '#00ff00' }).style.fill, true);
+  assert.equal(restyleAnnotation(filled, { fill: false }).style.fill, undefined);
+  assert.ok(!sameStyle(filled.style, rectangle.style));
+  assert.ok(supportsFill('rectangle') && supportsFill('ellipse'));
+  assert.ok(!supportsFill('arrow') && !supportsFill('line'));
+  assert.ok(isBoxKind('ellipse') && !isBoxKind('line'));
 });

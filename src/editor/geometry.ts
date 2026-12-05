@@ -6,6 +6,7 @@ import {
   type Box,
   type Point,
   isBoxAnnotation,
+  isFilled,
   normalizeBox,
 } from './model.ts';
 
@@ -45,22 +46,44 @@ export function annotationBounds(annotation: Annotation): Box {
 }
 
 /**
+ * Whether `point` lies inside the ellipse that fills `box`, grown (or, with a negative
+ * `grow`, shrunk) by `grow` on every side. An ellipse with no width or height left
+ * contains nothing.
+ */
+function insideEllipse(box: Box, point: Point, grow: number): boolean {
+  const radiusX = box.width / 2 + grow;
+  const radiusY = box.height / 2 + grow;
+  if (radiusX <= 0 || radiusY <= 0) return false;
+  // The ellipse equation: (dx / rx)^2 + (dy / ry)^2 <= 1 for points inside.
+  const dx = (point.x - (box.x + box.width / 2)) / radiusX;
+  const dy = (point.y - (box.y + box.height / 2)) / radiusY;
+  return dx * dx + dy * dy <= 1;
+}
+
+/**
  * Whether a click at `point` hits the annotation. `tolerance` is extra slack in image
  * pixels (the editor passes a few screen pixels converted to image pixels, so thin
  * shapes stay easy to click at any zoom).
  *
- * Rectangles are hit on their outline, not their inside, so a large rectangle does not
- * block clicks on the shapes and image beneath it.
+ * Unfilled rectangles and ellipses are hit on their outline, not their inside, so a large
+ * shape does not block clicks on the shapes and image beneath it. Filled ones are hit
+ * anywhere on them, since their inside is what you see.
  */
 export function hitTest(annotation: Annotation, point: Point, tolerance: number): boolean {
   const reach = annotation.style.strokeWidth / 2 + tolerance;
   if (isBoxAnnotation(annotation)) {
+    const filled = isFilled(annotation);
+    if (annotation.kind === 'ellipse') {
+      // Growing and shrinking the radii by `reach` gives a band around the outline. That
+      // is not exactly a constant distance on very flat ellipses, but close enough to click.
+      return insideEllipse(annotation, point, reach) && (filled || !insideEllipse(annotation, point, -reach));
+    }
     const { x, y, width, height } = annotation;
     const insideOuter =
       point.x >= x - reach && point.x <= x + width + reach && point.y >= y - reach && point.y <= y + height + reach;
     const insideInner =
       point.x > x + reach && point.x < x + width - reach && point.y > y + reach && point.y < y + height - reach;
-    return insideOuter && !insideInner;
+    return insideOuter && (filled || !insideInner);
   }
   return distanceToSegment(point, annotation.start, annotation.end) <= reach;
 }
@@ -125,19 +148,75 @@ export function moveAnnotation(annotation: Annotation, dx: number, dy: number): 
   };
 }
 
+// ---- Shift constraints ----
+
+/** The eight directions a constrained segment may point in, 45 degrees apart, starting
+ * at "right" and turning clockwise (image y grows downwards). Exact values, so a
+ * horizontal line stays exactly horizontal instead of being off by rounding. */
+const DIRECTIONS_45: readonly Point[] = [
+  { x: 1, y: 0 },
+  { x: Math.SQRT1_2, y: Math.SQRT1_2 },
+  { x: 0, y: 1 },
+  { x: -Math.SQRT1_2, y: Math.SQRT1_2 },
+  { x: -1, y: 0 },
+  { x: -Math.SQRT1_2, y: -Math.SQRT1_2 },
+  { x: 0, y: -1 },
+  { x: Math.SQRT1_2, y: -Math.SQRT1_2 },
+];
+
+/**
+ * Where a segment's free end goes when Shift is held: the closest point to `point` on the
+ * nearest multiple of 45 degrees through `anchor` (the fixed end). Projecting, instead of
+ * keeping the pointer's distance, means a nearly horizontal drag ends right below or
+ * above the pointer.
+ */
+export function constrainSegmentEnd(anchor: Point, point: Point): Point {
+  const dx = point.x - anchor.x;
+  const dy = point.y - anchor.y;
+  if (dx === 0 && dy === 0) return { ...anchor };
+  // atan2 gives the angle in radians; dividing by a quarter of pi counts 45-degree steps.
+  const step = Math.round(Math.atan2(dy, dx) / (Math.PI / 4));
+  const direction = DIRECTIONS_45[((step % 8) + 8) % 8];
+  const along = dx * direction.x + dy * direction.y;
+  return { x: anchor.x + direction.x * along, y: anchor.y + direction.y * along };
+}
+
+/**
+ * Where a box's free corner goes when Shift is held: the box from `anchor` (the fixed
+ * corner) becomes a square, as large as the bigger of the two drag distances, on the side
+ * of the anchor the pointer is on.
+ */
+export function constrainBoxCorner(anchor: Point, point: Point): Point {
+  const dx = point.x - anchor.x;
+  const dy = point.y - anchor.y;
+  const side = Math.max(Math.abs(dx), Math.abs(dy));
+  return { x: anchor.x + (dx < 0 ? -side : side), y: anchor.y + (dy < 0 ? -side : side) };
+}
+
+const boxBetween = (a: Point, b: Point): Box => normalizeBox({ x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y });
+
 /**
  * The annotation with `handle` dragged to `point`. Always start from the annotation as
  * it was when the drag began, not from the previous drag step, so rounding never adds up.
  * Dragging a box handle past the opposite edge flips the box instead of giving it a
  * negative size.
+ *
+ * With `constrain` (Shift held), a segment end snaps to 45 degrees around the other end,
+ * a box corner makes a square with the opposite corner, and a box edge makes a square
+ * whose other side is centred where the box was.
  */
-export function resizeAnnotation(annotation: Annotation, handle: Handle, point: Point): Annotation {
+export function resizeAnnotation(annotation: Annotation, handle: Handle, point: Point, constrain = false): Annotation {
   if (!isBoxAnnotation(annotation)) {
-    if (handle === 'start') return { ...annotation, start: { ...point } };
-    if (handle === 'end') return { ...annotation, end: { ...point } };
+    if (handle === 'start') {
+      return { ...annotation, start: constrain ? constrainSegmentEnd(annotation.end, point) : { ...point } };
+    }
+    if (handle === 'end') {
+      return { ...annotation, end: constrain ? constrainSegmentEnd(annotation.start, point) : { ...point } };
+    }
     return annotation;
   }
   if (handle === 'start' || handle === 'end') return annotation;
+  if (constrain) return { ...annotation, ...constrainedBoxResize(annotation, handle, point) };
   let left = annotation.x;
   let top = annotation.y;
   let right = annotation.x + annotation.width;
@@ -150,15 +229,40 @@ export function resizeAnnotation(annotation: Annotation, handle: Handle, point: 
   return { ...annotation, ...box };
 }
 
+/** Square resize of a box by one of its handles (see `resizeAnnotation`). */
+function constrainedBoxResize(box: Box, handle: BoxHandle, point: Point): Box {
+  const left = box.x;
+  const top = box.y;
+  const right = box.x + box.width;
+  const bottom = box.y + box.height;
+  if (handle.length === 2) {
+    // A corner: the opposite corner stays put.
+    const anchor = { x: handle.includes('w') ? right : left, y: handle.includes('n') ? bottom : top };
+    return boxBetween(anchor, constrainBoxCorner(anchor, point));
+  }
+  if (handle === 'e' || handle === 'w') {
+    // The opposite edge stays put; the height follows the new width, around the old middle.
+    const fixedX = handle === 'e' ? left : right;
+    const side = Math.abs(point.x - fixedX);
+    const centerY = top + box.height / 2;
+    return boxBetween({ x: fixedX, y: centerY - side / 2 }, { x: point.x, y: centerY + side / 2 });
+  }
+  const fixedY = handle === 's' ? top : bottom;
+  const side = Math.abs(point.y - fixedY);
+  const centerX = left + box.width / 2;
+  return boxBetween({ x: centerX - side / 2, y: fixedY }, { x: centerX + side / 2, y: point.y });
+}
+
 /**
  * Builds the annotation being drawn by dragging from `from` to `to`. Box kinds span the
- * two points; segment kinds run from one to the other.
+ * two points; segment kinds run from one to the other. With `constrain` (Shift held),
+ * boxes become squares (so ellipses become circles) and segments snap to 45 degrees.
  */
-export function annotationFromDrag(template: Annotation, from: Point, to: Point): Annotation {
+export function annotationFromDrag(template: Annotation, from: Point, to: Point, constrain = false): Annotation {
   if (isBoxAnnotation(template)) {
-    return { ...template, ...normalizeBox({ x: from.x, y: from.y, width: to.x - from.x, height: to.y - from.y }) };
+    return { ...template, ...boxBetween(from, constrain ? constrainBoxCorner(from, to) : to) };
   }
-  return { ...template, start: { ...from }, end: { ...to } };
+  return { ...template, start: { ...from }, end: constrain ? constrainSegmentEnd(from, to) : { ...to } };
 }
 
 /** Whether a freshly drawn annotation is too small to be intended (a click, not a drag). */
