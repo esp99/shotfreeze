@@ -68,7 +68,54 @@ export interface SegmentAnnotation {
   style: Style;
 }
 
-export type Annotation = BoxAnnotation | SegmentAnnotation;
+/**
+ * Label annotations (TASK-12) carry text or a number. Their size follows from their
+ * content and font size rather than from a dragged box, so they form a third family:
+ * - text: free text whose top-left corner is at (x, y),
+ * - callout: a speech bubble with its top-left corner at (x, y) and a pointer tail
+ *   ending at `tail`,
+ * - step: a numbered circle centred on (x, y). The number is not stored: it is the
+ *   step's position among all steps in the document (see `stepNumbers` in labels.ts),
+ *   so deleting a step, or undoing that, renumbers the others automatically.
+ * `fontSize` is in image pixels. Lines in `text` are separated by `\n`.
+ */
+export type LabelKind = 'text' | 'callout' | 'step';
+
+export interface TextAnnotation {
+  id: string;
+  kind: 'text';
+  x: number;
+  y: number;
+  text: string;
+  fontSize: number;
+  style: Style;
+}
+
+export interface CalloutAnnotation {
+  id: string;
+  kind: 'callout';
+  x: number;
+  y: number;
+  text: string;
+  fontSize: number;
+  tail: Point;
+  style: Style;
+}
+
+export interface StepAnnotation {
+  id: string;
+  kind: 'step';
+  x: number;
+  y: number;
+  fontSize: number;
+  style: Style;
+}
+
+export type LabelAnnotation = TextAnnotation | CalloutAnnotation | StepAnnotation;
+/** Labels whose text the user types (and can re-edit). */
+export type TextualAnnotation = TextAnnotation | CalloutAnnotation;
+
+export type Annotation = BoxAnnotation | SegmentAnnotation | LabelAnnotation;
 
 /** The edits of one capture, as kept in memory and in undo history. */
 export interface EditsDocument {
@@ -88,6 +135,12 @@ const SEGMENT_KINDS: readonly string[] = ['arrow', 'line'];
 const FILLABLE_KINDS: readonly string[] = ['rectangle', 'ellipse'];
 /** Box kinds that always cover their whole area, so a click anywhere inside selects them. */
 const FILLED_BOX_KINDS: readonly string[] = [...REDACTION_KINDS, 'highlight'];
+const LABEL_KINDS: readonly string[] = ['text', 'callout', 'step'];
+
+/** Font size limits for labels, in image pixels. */
+export const DEFAULT_FONT_SIZE = 24;
+export const MIN_FONT_SIZE = 6;
+export const MAX_FONT_SIZE = 400;
 
 export function isBoxAnnotation(annotation: Annotation): annotation is BoxAnnotation {
   return BOX_KINDS.includes(annotation.kind);
@@ -126,6 +179,24 @@ export function isFilledBox(annotation: Annotation): boolean {
  */
 export function drawingOrder(annotations: readonly Annotation[]): Annotation[] {
   return [...annotations.filter(isRedaction), ...annotations.filter((annotation) => !isRedaction(annotation))];
+}
+
+export function isLabelAnnotation(annotation: Annotation): annotation is LabelAnnotation {
+  return LABEL_KINDS.includes(annotation.kind);
+}
+
+export function isTextualAnnotation(annotation: Annotation): annotation is TextualAnnotation {
+  return annotation.kind === 'text' || annotation.kind === 'callout';
+}
+
+/** Text that would show nothing (empty or only whitespace). Committing it removes the label. */
+export function isBlankText(text: string): boolean {
+  return text.trim() === '';
+}
+
+export function clampFontSize(size: number): number {
+  if (!Number.isFinite(size)) return DEFAULT_FONT_SIZE;
+  return Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, size));
 }
 
 export function emptyDocument(): EditsDocument {
@@ -188,6 +259,7 @@ function parseAnnotation(value: unknown): Annotation | null {
     const box = normalizeBox({ x: x as number, y: y as number, width: width as number, height: height as number });
     return { id, kind: value.kind as BoxKind, ...box, style };
   }
+  if (LABEL_KINDS.includes(value.kind)) return parseLabel(value, id, style);
   if (SEGMENT_KINDS.includes(value.kind)) {
     if (!isPoint(value.start) || !isPoint(value.end)) return null;
     return {
@@ -199,6 +271,21 @@ function parseAnnotation(value: unknown): Annotation | null {
     };
   }
   return null;
+}
+
+/** Reads a text, callout, or step entry. Text and callouts without visible text are
+ * dropped, as the editor never saves those. */
+function parseLabel(value: Record<string, unknown>, id: string, style: Style): LabelAnnotation | null {
+  const { x, y } = value;
+  if (!isFiniteNumber(x) || !isFiniteNumber(y)) return null;
+  const fontSize = isFiniteNumber(value.fontSize) ? clampFontSize(value.fontSize) : DEFAULT_FONT_SIZE;
+  if (value.kind === 'step') return { id, kind: 'step', x, y, fontSize, style };
+  if (typeof value.text !== 'string' || isBlankText(value.text)) return null;
+  // Windows line endings (e.g. pasted text) become plain \n.
+  const text = value.text.replace(/\r\n?/g, '\n');
+  if (value.kind === 'text') return { id, kind: 'text', x, y, text, fontSize, style };
+  if (!isPoint(value.tail)) return null;
+  return { id, kind: 'callout', x, y, text, fontSize, tail: { x: value.tail.x, y: value.tail.y }, style };
 }
 
 export type ParseResult =

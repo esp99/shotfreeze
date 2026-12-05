@@ -45,6 +45,8 @@ import {
 } from './editor/model.ts';
 import { canvasToPng, renderEditedImage } from './editor/export.ts';
 import { drawAnnotations } from './editor/render.ts';
+import * as labelTools from './editor/label-tools.ts';
+import { TextField, isTypingTarget } from './editor/text-field.ts';
 import {
   type Size,
   type Viewport,
@@ -81,6 +83,8 @@ const zoomLabel = element<HTMLSpanElement>('#zoom-level');
 const saveStatus = element<HTMLSpanElement>('#save-status');
 const copyButton = element<HTMLButtonElement>('#copy-image');
 const exportButton = element<HTMLButtonElement>('#export-png');
+const fontSizeSelect = element<HTMLSelectElement>('#font-size');
+const textFieldElement = element<HTMLTextAreaElement>('#text-field');
 
 /** Size of the selection handles, in CSS pixels. */
 const HANDLE_SIZE = 8;
@@ -91,7 +95,7 @@ const MINIMUM_DRAW_SIZE = 4;
 const SAVE_DELAY_MS = 500;
 const CLOSE_SAVE_TIMEOUT_MS = 5000;
 
-type Tool = 'select' | 'rectangle' | 'ellipse' | 'arrow' | 'line' | 'highlight' | 'blur' | 'pixelate';
+type Tool = 'select' | 'rectangle' | 'ellipse' | 'arrow' | 'line' | 'highlight' | 'blur' | 'pixelate' | labelTools.LabelTool;
 
 /** What the pointer is doing while a button is held down. Resizing and drawing remember
  * the last pointer position, so pressing or releasing Shift mid-drag can redo the shape. */
@@ -99,7 +103,9 @@ type Gesture =
   | { kind: 'pan'; last: Point }
   | { kind: 'move'; original: Annotation; start: Point }
   | { kind: 'resize'; original: Annotation; handle: Handle; last?: Point }
-  | { kind: 'draw'; template: Annotation; start: Point; last?: Point };
+  | { kind: 'draw'; template: Annotation; start: Point; last?: Point }
+  /** Text, callout, or step tool: acts when the button is released (see label-tools.ts). */
+  | { kind: 'place'; template: labelTools.LabelTemplate; start: Point; dragged: boolean };
 
 // ---- Editor state ----
 
@@ -121,6 +127,10 @@ let spaceHeld = false;
 /** Set when the edits cannot be safely edited and saved (e.g. written by a newer version). */
 let readOnly = false;
 let renderQueued = false;
+/** Font size for new text, callouts, and steps, in image pixels. */
+let defaultFontSize = labelTools.loadDefaultFontSize();
+/** The text box or callout being typed into, shown in place of its saved version. */
+let textEdit: labelTools.TextEdit | null = null;
 
 const saver = new AutoSaver<EditsFile>({
   delay: SAVE_DELAY_MS,
@@ -128,7 +138,7 @@ const saver = new AutoSaver<EditsFile>({
   onStateChange: showSaveState,
 });
 
-const currentDocument = () => draft ?? history.present;
+const currentDocument = () => labelTools.withTextEdit(draft ?? history.present, textEdit);
 const selectedAnnotation = () => findAnnotation(currentDocument(), selectedId);
 const pixelRatio = () => window.devicePixelRatio || 1;
 
@@ -195,6 +205,7 @@ function render() {
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
   const selected = selectedAnnotation();
   if (selected) drawSelection(selected);
+  if (textEdit) textField.place(labelTools.textFieldPlacement(textEdit.annotation, viewport));
 
   zoomLabel.textContent = `${Math.round(zoomLevel(viewport, ratio) * 100)}%`;
 }
@@ -202,8 +213,10 @@ function render() {
 function drawSelection(annotation: Annotation) {
   context.save();
   context.lineWidth = 1;
-  if (isBoxAnnotation(annotation)) {
-    const bounds = annotationBounds(annotation);
+  // Labels are outlined by their box (a callout's bubble, without the tail).
+  const outline = labelTools.selectionOutline(annotation) ?? (isBoxAnnotation(annotation) ? annotationBounds(annotation) : null);
+  if (outline) {
+    const bounds = outline;
     const topLeft = imageToScreen(viewport, bounds);
     const bottomRight = imageToScreen(viewport, { x: bounds.x + bounds.width, y: bounds.y + bounds.height });
     context.setLineDash([4, 3]);
@@ -299,6 +312,8 @@ function updateControls() {
   colorInput.disabled = readOnly;
   widthSelect.disabled = readOnly;
   fillCheckbox.disabled = readOnly || !canFill;
+  labelTools.showFontSize(fontSizeSelect, selected && 'fontSize' in selected ? selected.fontSize : defaultFontSize);
+  fontSizeSelect.disabled = readOnly;
   deleteButton.disabled = readOnly || selectedId === null;
   undoButton.disabled = readOnly || !canUndo(history);
   redoButton.disabled = readOnly || !canRedo(history);
@@ -391,6 +406,61 @@ function exportImage() {
   }, 'Could not export');
 }
 
+/** Applies a font size from the toolbar to new labels (remembered) and the selected label. */
+function changeFontSize(size: number) {
+  if (readOnly) return;
+  defaultFontSize = labelTools.saveDefaultFontSize(size);
+  const selected = findAnnotation(history.present, selectedId);
+  if (selected && 'fontSize' in selected) commitEdit(replaceAnnotation(history.present, { ...selected, fontSize: defaultFontSize }));
+  else updateControls();
+}
+
+// ---- Typing text into text boxes and callouts ----
+
+const textField = new TextField(
+  textFieldElement,
+  (text) => {
+    if (!textEdit) return;
+    textEdit = { ...textEdit, annotation: { ...textEdit.annotation, text } };
+    // Grow the field right away, before the browser scrolls its text out of place.
+    textField.place(labelTools.textFieldPlacement(textEdit.annotation, viewport));
+    requestRender();
+  },
+  () => finishTextEdit(),
+);
+
+function beginTextEdit(edit: labelTools.TextEdit) {
+  if (readOnly) return;
+  if (draft) commitEdit(draft);
+  textEdit = edit;
+  selectedId = edit.annotation.id;
+  textField.place(labelTools.textFieldPlacement(edit.annotation, viewport));
+  textField.open(edit.annotation.text);
+  updateControls();
+  requestRender();
+}
+
+/** Ends typing: saves the text as one undo step, or removes the label if it is empty. */
+function finishTextEdit() {
+  if (!textEdit) return;
+  const edit = textEdit;
+  textEdit = null;
+  textField.close();
+  const next = labelTools.applyTextEdit(history.present, edit);
+  commitEdit(next);
+  select(findAnnotation(next, edit.annotation.id) ? edit.annotation.id : null);
+}
+
+/** What the text, callout, or step tool does when the button is released. */
+function placeLabel(template: labelTools.LabelTemplate, start: Point, end: Point, dragged: boolean) {
+  const action = labelTools.placeLabel(history.present, template, start, end, dragged, toImageDistance(CLICK_TOLERANCE));
+  if (action.kind === 'edit') beginTextEdit(action.edit);
+  else {
+    commitEdit(addAnnotation(history.present, action.annotation));
+    select(action.annotation.id);
+  }
+}
+
 // ---- Zoom and pan ----
 
 function fitToWindow() {
@@ -424,12 +494,12 @@ function pan(dx: number, dy: number) {
 // ---- Pointer input ----
 
 /** Pointer position in CSS pixels relative to the canvas. */
-function screenPoint(event: PointerEvent | WheelEvent): Point {
+function screenPoint(event: MouseEvent): Point {
   const rect = canvas.getBoundingClientRect();
   return { x: event.clientX - rect.left, y: event.clientY - rect.top };
 }
 
-const imagePoint = (event: PointerEvent) => screenToImage(viewport, screenPoint(event));
+const imagePoint = (event: MouseEvent) => screenToImage(viewport, screenPoint(event));
 /** A distance in CSS pixels, converted to image pixels at the current zoom. */
 const toImageDistance = (cssPixels: number) => cssPixels / viewport.scale;
 
@@ -439,7 +509,7 @@ function selectedHandleAt(point: Point): Handle | undefined {
   return selected ? handleAt(selected, point, toImageDistance(HANDLE_SIZE / 2 + 2)) : undefined;
 }
 
-function newAnnotationTemplate(kind: Exclude<Tool, 'select'>): Annotation {
+function newAnnotationTemplate(kind: Exclude<Tool, 'select' | labelTools.LabelTool>): Annotation {
   const style = { ...defaultStyle };
   // Lines and arrows cannot be filled, so they do not carry the fill choice.
   if (!supportsFill(kind)) delete style.fill;
@@ -478,6 +548,11 @@ function startGesture(event: PointerEvent, next: Gesture) {
 
 canvas.addEventListener('pointerdown', (event) => {
   if (gesture || !image) return;
+  // Clicking outside the text being typed finishes it, and does nothing else.
+  if (textEdit) {
+    finishTextEdit();
+    return;
+  }
   // A colour still being previewed becomes a real edit before anything else happens.
   if (draft) commitEdit(draft);
 
@@ -494,6 +569,11 @@ canvas.addEventListener('pointerdown', (event) => {
   const selected = selectedAnnotation();
   if (handle && selected) {
     startGesture(event, { kind: 'resize', original: selected, handle });
+    return;
+  }
+  if (labelTools.isLabelTool(tool)) {
+    const template = labelTools.newLabelTemplate(tool, defaultStyle, defaultFontSize);
+    startGesture(event, { kind: 'place', template, start: point, dragged: false });
     return;
   }
   if (tool !== 'select') {
@@ -534,6 +614,13 @@ canvas.addEventListener('pointermove', (event) => {
     case 'draw':
       updateShapeGesture(point, event.shiftKey);
       return;
+    case 'place':
+      // Only callouts are dragged: from the point to point at, to where the bubble goes.
+      gesture.dragged ||= Math.hypot(point.x - gesture.start.x, point.y - gesture.start.y) >= toImageDistance(MINIMUM_DRAW_SIZE);
+      if (gesture.template.kind === 'callout' && gesture.dragged) {
+        draft = addAnnotation(history.present, labelTools.calloutPreview(gesture.template, gesture.start, point));
+      }
+      break;
   }
   requestRender();
 });
@@ -544,7 +631,10 @@ function endGesture(event: PointerEvent, cancelled: boolean) {
   gesture = null;
   if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
 
-  if (cancelled || !draft) {
+  if (finished.kind === 'place') {
+    draft = null;
+    if (!cancelled) placeLabel(finished.template, finished.start, imagePoint(event), finished.dragged);
+  } else if (cancelled || !draft) {
     draft = null;
   } else if (finished.kind === 'draw') {
     const drawn = findAnnotation(draft, finished.template.id);
@@ -579,10 +669,11 @@ const RESIZE_CURSORS: Record<string, string> = {
   w: 'ew-resize',
   start: 'move',
   end: 'move',
+  tail: 'move',
 };
 
 function updateCursor(event: PointerEvent | null) {
-  let cursor = tool === 'select' ? 'default' : 'crosshair';
+  let cursor = tool === 'select' ? 'default' : tool === 'text' ? 'text' : 'crosshair';
   if (gesture) {
     cursor = gesture.kind === 'pan' ? 'grabbing' : gesture.kind === 'resize' ? RESIZE_CURSORS[gesture.handle] : gesture.kind === 'move' ? 'move' : 'crosshair';
   } else if (spaceHeld || readOnly) {
@@ -619,9 +710,16 @@ canvas.addEventListener(
 
 // ---- Keyboard ----
 
+// Double-clicking a text box or callout with Select edits its text.
+canvas.addEventListener('dblclick', (event) => {
+  if (readOnly || tool !== 'select' || textEdit || !image) return;
+  const edit = labelTools.textEditAt(history.present, imagePoint(event), toImageDistance(CLICK_TOLERANCE));
+  if (edit) beginTextEdit(edit);
+});
+
 window.addEventListener('keydown', (event) => {
-  const target = event.target as HTMLElement;
-  if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement || target.isContentEditable) return;
+  // Shortcuts must not fire while the user types into a text box or a toolbar control.
+  if (isTypingTarget(event.target)) return;
   const ctrl = event.ctrlKey || event.metaKey;
   const key = event.key.toLowerCase();
   let handled = true;
@@ -644,6 +742,9 @@ window.addEventListener('keydown', (event) => {
   else if (key === 'b') setTool('blur');
   else if (key === 'p') setTool('pixelate');
   else if (key === 'h') setTool('highlight');
+  else if (key === 't') setTool('text');
+  else if (key === 'k') setTool('callout');
+  else if (key === 'n') setTool('step');
   else if (key === 'shift') {
     shiftChanged(true);
     handled = false;
@@ -682,6 +783,10 @@ fillCheckbox.addEventListener('change', () => {
   changeStyle({ fill: fillCheckbox.checked }, true);
   fillCheckbox.blur(); // give the keyboard shortcuts back to the canvas
 });
+fontSizeSelect.addEventListener('change', () => {
+  changeFontSize(Number(fontSizeSelect.value));
+  fontSizeSelect.blur(); // give the keyboard shortcuts back to the canvas
+});
 deleteButton.addEventListener('click', deleteSelected);
 undoButton.addEventListener('click', undoEdit);
 redoButton.addEventListener('click', redoEdit);
@@ -693,6 +798,12 @@ copyButton.addEventListener('click', copyImage);
 exportButton.addEventListener('click', exportImage);
 
 new ResizeObserver(resizeCanvas).observe(stage);
+// The stage never scrolls (panning moves the drawing instead), but the browser would
+// scroll it to keep the text field's caret in view when typing near the window's edge.
+stage.addEventListener('scroll', () => {
+  stage.scrollTop = 0;
+  stage.scrollLeft = 0;
+});
 
 /** Re-renders when the window moves to a monitor with a different scale factor. */
 function watchPixelRatio() {
@@ -716,6 +827,7 @@ const timeout = (ms: number) =>
 // Save before the window goes away. Once a page listens for this, Tauri waits for the
 // handler and then closes the window, unless the handler calls `preventDefault()`.
 void getCurrentWindow().onCloseRequested(async (event) => {
+  finishTextEdit();
   if (draft && !gesture) commitEdit(draft);
   try {
     await Promise.race([saver.flush(), timeout(CLOSE_SAVE_TIMEOUT_MS)]);
