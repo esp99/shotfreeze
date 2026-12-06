@@ -28,6 +28,9 @@ windows = { version = "0.62", features = [
   "Win32_Foundation",
   "Win32_Graphics_Dwm",
   "Win32_UI_WindowsAndMessaging",
+  # Synthetic mouse-wheel input for the scrolling capture prototype (examples/scroll_stitch.rs).
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_HiDpi",
 ] }
 
 # Optimise dependencies even in debug builds. PNG encoding and screen capture are
