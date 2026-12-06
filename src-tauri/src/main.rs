@@ -8,6 +8,8 @@ mod hotkey;
 mod library;
 mod overlay;
 mod protocol;
+mod scroll_capture;
+mod scroll_stitch;
 mod settings;
 mod tray;
 mod window_list;
@@ -218,6 +220,7 @@ fn main() {
                 hotkey_status: Mutex::new(HotkeyStatus::default()),
             });
             app.manage(overlay::OverlayState::default());
+            app.manage(scroll_capture::ScrollCaptureState::default());
             app.manage(editor::QuitState::default());
 
             tray::create_tray(app)?;
@@ -266,6 +269,9 @@ fn main() {
             overlay::overlay_confirm_all,
             overlay::overlay_confirm_window,
             overlay::overlay_cancel,
+            overlay::overlay_scroll_capture,
+            scroll_capture::scroll_capture_status,
+            scroll_capture::scroll_capture_request,
             load_edits,
             save_edits,
             library_folder,
