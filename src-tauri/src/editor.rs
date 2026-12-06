@@ -7,9 +7,74 @@
 
 use crate::settings::EditorStyle;
 use crate::AppState;
-use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 const EDITOR_LABEL_PREFIX: &str = "editor-";
+/// How long Quit waits for open editors to save. Each editor gives up on its own save
+/// after 2.5 s (`QUIT_SAVE_TIMEOUT_MS` in `src/editor/lifecycle.ts`), so this is a backstop
+/// for an editor that does not answer at all.
+const QUIT_WAIT: Duration = Duration::from_secs(4);
+
+pub fn is_editor(label: &str) -> bool {
+    label.starts_with(EDITOR_LABEL_PREFIX)
+}
+
+/// Bookkeeping for Quit, registered with `app.manage`.
+#[derive(Default)]
+pub struct QuitState {
+    started: AtomicBool,
+    /// Labels of the editor windows that have not finished saving yet.
+    waiting: Mutex<HashSet<String>>,
+    /// Wakes the quitting thread when `waiting` changes. A `Condvar` lets one thread sleep
+    /// until another tells it that the data behind a `Mutex` has changed.
+    changed: Condvar,
+}
+
+/// Quits the app from the tray. Editor windows save their edits automatically, but only
+/// half a second after a change, and closing the process would not wait for that. So
+/// every open editor is first asked to save (event `app-quitting`), and the app exits
+/// once all have answered, or after `QUIT_WAIT` at the latest.
+pub fn quit_after_saving(app: &AppHandle) {
+    let state = app.state::<QuitState>();
+    // A second Quit click while waiting changes nothing.
+    if state.started.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let editors: HashSet<String> = app.webview_windows().into_keys().filter(|label| is_editor(label)).collect();
+    if editors.is_empty() {
+        app.exit(0);
+        return;
+    }
+    *state.waiting.lock().unwrap() = editors;
+    let _ = app.emit("app-quitting", ());
+
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let state = app.state::<QuitState>();
+        let waiting = state.waiting.lock().unwrap();
+        // Sleeps until the set is empty or the time is up; the lock is released while asleep.
+        let _ = state.changed.wait_timeout_while(waiting, QUIT_WAIT, |waiting| !waiting.is_empty());
+        app.exit(0);
+    });
+}
+
+/// Marks an editor as done with Quit: it has saved (or given up), or its window is gone.
+pub fn editor_finished_quitting(app: &AppHandle, label: &str) {
+    let state = app.state::<QuitState>();
+    if state.waiting.lock().unwrap().remove(label) {
+        state.changed.notify_all();
+    }
+}
+
+/// Sent by an editor page once it has saved its edits in answer to `app-quitting`.
+#[tauri::command]
+pub fn editor_ready_to_quit(app: AppHandle, window: WebviewWindow) {
+    editor_finished_quitting(&app, window.label());
+}
 
 /// Opens a capture in the editor.
 ///

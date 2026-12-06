@@ -20,7 +20,7 @@ pub fn create_tray(app: &App) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "new_capture" => crate::start_capture(app),
             "open_library" => crate::show_main_window(app),
-            "quit" => app.exit(0),
+            "quit" => crate::editor::quit_after_saving(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {

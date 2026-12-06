@@ -200,6 +200,7 @@ fn main() {
                 hotkey_status: Mutex::new(HotkeyStatus::default()),
             });
             app.manage(overlay::OverlayState::default());
+            app.manage(editor::QuitState::default());
 
             tray::create_tray(app)?;
             hotkey::apply_capture_hotkey(app.handle(), &hotkey_text);
@@ -209,6 +210,12 @@ fn main() {
         .on_window_event(|window, event| {
             // Closing the main window only hides it; the app keeps running in the tray.
             // Closing an overlay (Alt+F4) cancels the capture; the overlay is kept for reuse.
+            // An editor closed while the app quits no longer needs to be waited for.
+            if let WindowEvent::Destroyed = event {
+                if editor::is_editor(window.label()) {
+                    editor::editor_finished_quitting(window.app_handle(), window.label());
+                }
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" {
                     api.prevent_close();
@@ -229,6 +236,7 @@ fn main() {
             editor::open_capture,
             editor::get_editor_style,
             editor::set_editor_style,
+            editor::editor_ready_to_quit,
             export::copy_png_to_clipboard,
             export::export_png,
             overlay::overlay_session,

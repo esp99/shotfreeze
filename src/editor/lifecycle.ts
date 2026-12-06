@@ -1,5 +1,6 @@
 // Loading a capture into the editor and saving before the window closes.
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { type CaptureMetadata, describeSource } from '../captures';
 import { showError, ui } from './dom.ts';
@@ -12,18 +13,26 @@ import { applyCrop, updateControls } from './toolbar.ts';
 import { fitToWindow, resizeCanvas } from './view.ts';
 
 const CLOSE_SAVE_TIMEOUT_MS = 5000;
+/** Must stay below `QUIT_WAIT` in src-tauri/src/editor.rs, which waits for this editor. */
+const QUIT_SAVE_TIMEOUT_MS = 2500;
 
 const timeout = (ms: number) =>
   new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Saving took too long')), ms));
+
+/** Turns everything still in progress into edits, so they get saved: the text being
+ * typed, a previewed colour, and the crop being adjusted. */
+function finishPendingEdits() {
+  finishTextEdit();
+  if (state.draft && !state.gesture) commitEdit(state.draft);
+  // Closing while cropping keeps the crop as shown, like switching tools does.
+  if (state.tool === 'crop' && !state.gesture) applyCrop();
+}
 
 /** Saves before the window goes away. Once a page listens for this, Tauri waits for the
  * handler and then closes the window, unless the handler calls `preventDefault()`. */
 export function installCloseHandler() {
   void getCurrentWindow().onCloseRequested(async (event) => {
-    finishTextEdit();
-    if (state.draft && !state.gesture) commitEdit(state.draft);
-    // Closing while cropping keeps the crop as shown, like switching tools does.
-    if (state.tool === 'crop' && !state.gesture) applyCrop();
+    finishPendingEdits();
     try {
       await Promise.race([saver.flush(), timeout(CLOSE_SAVE_TIMEOUT_MS)]);
     } catch (error) {
@@ -31,6 +40,20 @@ export function installCloseHandler() {
         event.preventDefault();
       }
     }
+  });
+}
+
+/** Quit from the tray: save, then tell Rust this editor is done. Rust exits once every
+ * editor has answered, so a failed or slow save must not stop the answer. */
+export function installQuitHandler() {
+  void listen('app-quitting', async () => {
+    finishPendingEdits();
+    try {
+      await Promise.race([saver.flush(), timeout(QUIT_SAVE_TIMEOUT_MS)]);
+    } catch {
+      // Nothing more can be done while quitting; the error is already shown in the window.
+    }
+    await invoke('editor_ready_to_quit');
   });
 }
 

@@ -12,7 +12,7 @@
 // listeners are added here, in this order.
 import { showError } from './editor/dom.ts';
 import { installKeyboard } from './editor/keyboard.ts';
-import { installCloseHandler, openCapture } from './editor/lifecycle.ts';
+import { installCloseHandler, installQuitHandler, openCapture } from './editor/lifecycle.ts';
 import { installPointerInput } from './editor/pointer.ts';
 import { installToolbar, updateControls } from './editor/toolbar.ts';
 import { installViewWatchers } from './editor/view.ts';
@@ -22,6 +22,7 @@ installKeyboard();
 installToolbar();
 installViewWatchers();
 installCloseHandler();
+installQuitHandler();
 
 updateControls();
 const id = new URLSearchParams(window.location.search).get('id');
