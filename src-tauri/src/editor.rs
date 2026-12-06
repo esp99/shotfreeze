@@ -5,7 +5,9 @@
 //! `src/editor/`). It draws the untouched original with the capture's edits on top and
 //! saves the edits to `edits.json` through the `save_edits` command.
 
-use crate::settings::EditorStyle;
+use crate::settings::{AnnotationStyle, EditorStyle, QuickStyle, MAX_QUICK_STYLES, STYLED_TOOLS};
+use serde::Serialize;
+use std::collections::BTreeMap;
 use crate::AppState;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -110,22 +112,59 @@ pub fn open_editor_window(app: &AppHandle, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The colour and stroke width the editor starts with: the last ones the user picked.
-#[tauri::command]
-pub fn get_editor_style(state: State<AppState>) -> EditorStyle {
-    state.settings.lock().unwrap().editor_style.clone()
+/// The styles an editor starts with (TASK-34).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorStyles {
+    /// The one style all tools shared before tools had their own: the starting style of
+    /// tools missing from `tool_styles`.
+    editor_style: EditorStyle,
+    /// Each tool's last style, by annotation kind.
+    tool_styles: BTreeMap<String, AnnotationStyle>,
+    /// The user's saved quick styles.
+    quick_styles: Vec<QuickStyle>,
 }
 
-/// Remembers the colour and stroke width picked in an editor, for every later session.
 #[tauri::command]
-pub fn set_editor_style(state: State<AppState>, style: EditorStyle) -> Result<EditorStyle, String> {
+pub fn get_editor_styles(state: State<AppState>) -> EditorStyles {
+    let settings = state.settings.lock().unwrap();
+    EditorStyles {
+        editor_style: settings.editor_style.clone(),
+        tool_styles: settings.tool_styles.clone(),
+        quick_styles: settings.quick_styles.clone(),
+    }
+}
+
+/// Remembers a tool's last style for every later session.
+#[tauri::command]
+pub fn set_tool_style(state: State<AppState>, tool: String, style: AnnotationStyle) -> Result<AnnotationStyle, String> {
+    if !STYLED_TOOLS.contains(&tool.as_str()) {
+        return Err(format!("Not a tool with a style: {tool}"));
+    }
     let style = style.validated()?;
     // `lock()` waits for other threads to finish with the settings; the guard it returns
     // releases the lock automatically at the end of this function.
     let mut settings = state.settings.lock().unwrap();
-    if settings.editor_style != style {
-        settings.editor_style = style.clone();
+    if settings.tool_styles.get(&tool) != Some(&style) {
+        settings.tool_styles.insert(tool, style.clone());
         state.settings_file.save(&settings)?;
     }
     Ok(style)
+}
+
+/// Replaces the saved quick styles (after one was added or removed in an editor).
+#[tauri::command]
+pub fn set_quick_styles(state: State<AppState>, quick_styles: Vec<QuickStyle>) -> Result<Vec<QuickStyle>, String> {
+    // `collect` into a `Result` stops at the first invalid entry and returns its error.
+    let mut quick_styles = quick_styles.into_iter().map(QuickStyle::validated).collect::<Result<Vec<_>, _>>()?;
+    // Keep the newest ones when there are too many.
+    if quick_styles.len() > MAX_QUICK_STYLES {
+        quick_styles.drain(..quick_styles.len() - MAX_QUICK_STYLES);
+    }
+    let mut settings = state.settings.lock().unwrap();
+    if settings.quick_styles != quick_styles {
+        settings.quick_styles = quick_styles.clone();
+        state.settings_file.save(&settings)?;
+    }
+    Ok(quick_styles)
 }

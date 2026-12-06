@@ -8,6 +8,7 @@ import type { BoxHandle, Handle } from './geometry.ts';
 import { type History, createHistory } from './history.ts';
 import * as labelTools from './label-tools.ts';
 import { type Annotation, type Box, DEFAULT_STYLE, type EditsDocument, type Point, type Style, emptyDocument, findAnnotation, styleFor } from './model.ts';
+import type { QuickStyle } from './quick-styles.ts';
 import type { Size, Viewport } from './viewport.ts';
 
 /** Size of the selection handles, in CSS pixels. */
@@ -58,12 +59,15 @@ interface EditorState {
    * Changed by toolbar.ts and pointer.ts.
    */
   cropEdit: Box | null;
-  /** The shared style saved in settings.json (colour, width, fill): the starting style of
-   * every tool that has no style of its own yet. Set on load and by inspector.ts. */
+  /** The one style all tools shared before TASK-34 (settings.json `editorStyle`): the
+   * starting style of every tool that has no style of its own yet. Set on load. */
   defaultStyle: Style;
   /** Each tool's style for the next annotation it draws, by annotation kind, in the
-   * explicit form (`styleFor`). Changed by inspector.ts; read through `toolStyle`. */
+   * explicit form (`styleFor`). Loaded from settings.json `toolStyles` by lifecycle.ts,
+   * changed and saved by inspector.ts; read through `toolStyle`. */
   toolStyles: Record<string, Style>;
+  /** The user's saved quick styles (settings.json). Changed by inspector.ts. */
+  quickStyles: QuickStyle[];
   /** Font size for new text, callouts, and steps, in image pixels. Changed by inspector.ts. */
   defaultFontSize: number;
   /** Zoom and pan. Changed by view.ts. */
@@ -94,6 +98,7 @@ export const state: EditorState = {
   cropEdit: null,
   defaultStyle: DEFAULT_STYLE,
   toolStyles: {},
+  quickStyles: [],
   defaultFontSize: labelTools.loadDefaultFontSize(),
   viewport: { scale: 1, offsetX: 0, offsetY: 0 },
   fitMode: true,

@@ -378,6 +378,69 @@ body.inspector-hidden #inspector {
   color: #0969da;
 }
 
+/* Quick styles: previews of looks, three to a row. Saved ones have a remove button. */
+.quick-styles {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.quick-style {
+  position: relative;
+}
+
+.quick-style .apply {
+  display: block;
+  width: 100%;
+  border: 1px solid #d9dce1;
+  background: #fff;
+  border-radius: 6px;
+  padding: 3px;
+}
+
+.quick-style .apply:hover:not(:disabled) {
+  border-color: #0969da;
+}
+
+.quick-style canvas {
+  display: block;
+  width: 64px;
+  height: 40px;
+  margin: 0 auto;
+  border-radius: 4px;
+}
+
+.quick-style .remove {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid #d9dce1;
+  border-radius: 50%;
+  background: #fff;
+  font-size: 12px;
+  line-height: 1;
+  color: #60646c;
+  opacity: 0;
+}
+
+.quick-style:hover .remove,
+.quick-style .remove:focus-visible {
+  opacity: 1;
+}
+
+.link {
+  border: none;
+  background: none;
+  color: #0969da;
+  padding: 0;
+  font-size: 12px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
 #reset-crop {
   border: 1px solid #d9dce1;
   background: #fff;

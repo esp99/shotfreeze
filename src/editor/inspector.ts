@@ -28,6 +28,17 @@ import {
   supportsTextColor,
 } from './model.ts';
 import { selectedAnnotation, state, toolStyle } from './state.ts';
+import { drawAnnotations } from './render.ts';
+import {
+  BUILT_IN_QUICK_STYLES,
+  PREVIEW_HEIGHT,
+  PREVIEW_WIDTH,
+  type QuickStyle,
+  addQuickStyle,
+  applyQuickStyle,
+  previewAnnotation,
+  removeQuickStyle,
+} from './quick-styles.ts';
 import { requestRender } from './view.ts';
 
 /** The colours offered as swatches; the colour picker after them allows any other. */
@@ -97,18 +108,16 @@ function changeStyle(change: Partial<Style>, final: boolean) {
 
 /** Makes `style` the style of the tool that draws `kind`, and saves it in settings.json. */
 export function rememberToolStyle(kind: string, style: Style) {
-  const previous = state.toolStyles[kind];
   state.toolStyles[kind] = style;
-  if (previous && sameStyle(previous, style)) return;
-  // settings.json keeps one style for all tools (colour, width, fill) until per-tool
-  // styles are saved (TASK-34); the shared fields are written so they carry over.
-  // "No outline" keeps the shared width, so other tools do not turn thin.
-  const strokeWidth = style.strokeWidth > 0 ? style.strokeWidth : state.defaultStyle.strokeWidth;
-  const shared: Style = { color: style.color, strokeWidth };
-  if (supportsFill(kind) && !supportsTextColor(kind) && style.fillColor !== undefined) shared.fill = true;
-  state.defaultStyle = shared;
-  invoke<Style>('set_editor_style', { style: shared }).catch(showError);
+  const saved = lastSaved.get(kind);
+  if (saved && sameStyle(saved, style)) return;
+  lastSaved.set(kind, style);
+  invoke<Style>('set_tool_style', { tool: kind, style }).catch(showError);
 }
+
+/** The style last sent to settings.json per tool in this window, to skip saving repeats.
+ * (state.toolStyles also changes while a slider previews, so it cannot tell.) */
+const lastSaved = new Map<string, Style>();
 
 function pickOutline(color: string | null, final: boolean) {
   const target = inspectorTarget();
@@ -188,6 +197,7 @@ export function updateInspector() {
   const has = (test: (kind: string) => boolean) => target !== null && test(target.kind);
   const isRedaction = kind === 'blur' || kind === 'pixelate';
   const outlined = has((k) => k !== 'blur' && k !== 'pixelate');
+  panel.quickSection.hidden = !target || isRedaction;
   panel.textSection.hidden = !has(supportsTextColor);
   panel.outlineSection.hidden = !outlined;
   panel.fillSection.hidden = !has(supportsFill);
@@ -196,6 +206,7 @@ export function updateInspector() {
   panel.cropSection.hidden = kind !== 'crop' || target !== null;
   panel.arrangeSection.hidden = !target?.selected;
   if (!target || !style) return;
+  showQuickStyles(target.kind);
 
   if (supportsTextColor(target.kind)) {
     showSwatch(panel.textSwatches, style.textColor ?? style.color);
@@ -228,6 +239,93 @@ export function updateInspector() {
       button.setAttribute('aria-pressed', String(button.dataset.heads === (style.arrowHeads ?? 'end')));
     }
   }
+}
+
+// ---- Quick styles (TASK-34) ----
+
+/** The style previews are drawn from, so they show each look the same way whatever is selected. */
+const PREVIEW_BASE: Style = { color: '#1c2024', strokeWidth: 4, textColor: '#1c2024', arrowHeads: 'end' };
+
+/** What the quick styles currently show (kind and saved list), to redraw them only when it changes. */
+let shownQuickStyles = '';
+
+/** Shows the built-in and saved quick styles as previews of `kind`. */
+function showQuickStyles(kind: string) {
+  const key = `${kind}|${JSON.stringify(state.quickStyles)}`;
+  if (key === shownQuickStyles) return;
+  shownQuickStyles = key;
+  const items = [
+    ...BUILT_IN_QUICK_STYLES.map((quick) => ({ quick, savedIndex: -1 })),
+    ...state.quickStyles.map((quick, savedIndex) => ({ quick, savedIndex })),
+  ];
+  ui.inspector.quickStyles.replaceChildren(...items.map(({ quick, savedIndex }) => quickStyleItem(kind, quick, savedIndex)));
+}
+
+function quickStyleItem(kind: string, quick: QuickStyle, savedIndex: number): HTMLElement {
+  const item = document.createElement('div');
+  item.className = 'quick-style';
+  const apply = document.createElement('button');
+  apply.type = 'button';
+  apply.className = 'apply';
+  apply.title = quick.name;
+  apply.append(previewCanvas(kind, quick.style));
+  apply.addEventListener('click', () => {
+    applyQuick(quick.style);
+    apply.blur(); // give the keyboard shortcuts back to the canvas
+  });
+  item.append(apply);
+  if (savedIndex >= 0) {
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'remove';
+    remove.textContent = '×';
+    remove.title = `Remove ${quick.name}`;
+    remove.addEventListener('click', () => {
+      state.quickStyles = removeQuickStyle(state.quickStyles, savedIndex);
+      saveQuickStyles();
+    });
+    item.append(remove);
+  }
+  return item;
+}
+
+/** A small picture of an annotation of `kind` in the quick style's look, drawn by render.ts
+ * exactly as the canvas would draw it. */
+function previewCanvas(kind: string, quickStyle: Style): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = PREVIEW_WIDTH;
+  canvas.height = PREVIEW_HEIGHT;
+  const context = canvas.getContext('2d');
+  if (context) {
+    context.fillStyle = '#eef0f3';
+    context.fillRect(0, 0, PREVIEW_WIDTH, PREVIEW_HEIGHT);
+    drawAnnotations(context, [previewAnnotation(kind, applyQuickStyle(kind, PREVIEW_BASE, quickStyle))]);
+  }
+  return canvas;
+}
+
+/** Applies a quick style to the selected annotation (one undo step) or to the active tool. */
+function applyQuick(quickStyle: Style) {
+  if (state.readOnly) return;
+  const target = inspectorTarget();
+  if (!target) return;
+  const style = applyQuickStyle(target.kind, target.style, quickStyle);
+  const selected = findAnnotation(state.history.present, state.selectedId);
+  if (selected) commitEdit(replaceAnnotation(state.history.present, { ...selected, style }));
+  rememberToolStyle(target.kind, style);
+  updateInspector();
+}
+
+function saveCurrentAsQuickStyle() {
+  const target = inspectorTarget();
+  if (!target || state.readOnly) return;
+  state.quickStyles = addQuickStyle(state.quickStyles, target.style);
+  saveQuickStyles();
+}
+
+function saveQuickStyles() {
+  invoke<QuickStyle[]>('set_quick_styles', { quickStyles: state.quickStyles }).catch(showError);
+  updateInspector();
 }
 
 // ---- Wiring ----
@@ -300,6 +398,10 @@ export function installInspector() {
     ui.fontSizeSelect.blur();
   });
   panel.deleteButton.addEventListener('click', deleteSelected);
+  panel.saveQuickStyleButton.addEventListener('click', () => {
+    saveCurrentAsQuickStyle();
+    panel.saveQuickStyleButton.blur();
+  });
   installCollapse();
 }
 
