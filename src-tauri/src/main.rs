@@ -14,10 +14,9 @@ mod window_list;
 
 use hotkey::HotkeyStatus;
 use library::{CaptureLibrary, CaptureMetadata};
-use settings::{Settings, SettingsFile};
+use settings::{AfterCapture, Settings, SettingsFile};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
-use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_global_shortcut::ShortcutState;
 
 /// Shared state that Tauri hands to commands and event handlers.
@@ -65,11 +64,7 @@ async fn copy_capture_to_clipboard(app: AppHandle, id: String) -> Result<(), Str
     let image = image::open(path)
         .map_err(|e| format!("Could not read the capture: {e}"))?
         .to_rgba8();
-    let (width, height) = image.dimensions();
-    let clipboard_image = tauri::image::Image::new_owned(image.into_raw(), width, height);
-    app.clipboard()
-        .write_image(&clipboard_image)
-        .map_err(|e| format!("Could not copy to the clipboard: {e}"))
+    export::copy_image_to_clipboard(&app, image)
 }
 
 /// Opens Explorer with the capture's image selected.
@@ -143,6 +138,22 @@ fn set_capture_hotkey(app: AppHandle, state: State<AppState>, shortcut: String) 
     state.settings_file.save(&settings)?;
     hotkey::publish_status(&app, &status);
     Ok(status)
+}
+
+#[tauri::command]
+fn get_after_capture(state: State<AppState>) -> AfterCapture {
+    state.settings.lock().unwrap().after_capture
+}
+
+/// Changes what happens after each capture (copy, open the editor, both, or neither).
+#[tauri::command]
+fn set_after_capture(state: State<AppState>, action: AfterCapture) -> Result<AfterCapture, String> {
+    let mut settings = state.settings.lock().unwrap();
+    if settings.after_capture != action {
+        settings.after_capture = action;
+        state.settings_file.save(&settings)?;
+    }
+    Ok(action)
 }
 
 fn main() {
@@ -232,7 +243,9 @@ fn main() {
             library_folder,
             capture_now,
             get_hotkey_status,
-            set_capture_hotkey
+            set_capture_hotkey,
+            get_after_capture,
+            set_after_capture
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Snapshot Manager");

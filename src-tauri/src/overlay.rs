@@ -13,7 +13,8 @@
 //! 4. The user selects a region (`overlay_confirm`), clicks a highlighted window
 //!    (`overlay_confirm_window`), or takes a whole monitor or all of them
 //!    (`overlay_confirm_monitor`, `overlay_confirm_all`). The image is cut out of the
-//!    frozen frames and saved to the library; `overlay_cancel` (Esc) throws them away.
+//!    frozen frames and saved to the library, then the after-capture setting may copy it
+//!    or open it in the editor; `overlay_cancel` (Esc) throws the frames away.
 //!
 //! Every overlay page gets the same window size as its monitor in physical pixels, so
 //! its canvas can map one canvas pixel to one captured pixel on any display scaling.
@@ -322,15 +323,35 @@ where
     F: FnOnce(&[FrozenMonitor]) -> Result<(RgbaImage, CaptureSource), String> + Send + 'static,
 {
     std::thread::spawn(move || {
-        let result = make_capture(&session.monitors)
-            .and_then(|(image, source)| app.state::<AppState>().library.save_capture(&image, source));
-        match result {
-            Ok(metadata) => {
-                let _ = app.emit("library-changed", &metadata.id);
-            }
-            Err(error) => report_failure(&app, error),
-        }
+        let state = app.state::<AppState>();
+        let saved = make_capture(&session.monitors).and_then(|(image, source)| {
+            let metadata = state.library.save_capture(&image, source)?;
+            Ok((image, metadata))
+        });
+        let (image, metadata) = match saved {
+            Ok(saved) => saved,
+            Err(error) => return report_failure(&app, error),
+        };
+        let _ = app.emit("library-changed", &metadata.id);
+        run_after_capture_action(&app, image, &metadata.id);
     });
+}
+
+/// Runs the after-capture setting once the capture is safely in the library: copies the
+/// image (still in memory, so nothing is read back from disk) and/or opens the editor.
+/// A failure here is reported, but the capture stays saved.
+fn run_after_capture_action(app: &AppHandle, image: RgbaImage, capture_id: &str) {
+    let action = app.state::<AppState>().settings.lock().unwrap().after_capture;
+    if action.copies() {
+        if let Err(error) = crate::export::copy_image_to_clipboard(app, image) {
+            report_failure(app, error);
+        }
+    }
+    if action.opens_editor() {
+        if let Err(error) = crate::editor::open_editor_window(app, capture_id) {
+            report_failure(app, error);
+        }
+    }
 }
 
 /// Saves the selected region of this overlay's monitor and closes the overlays.

@@ -9,6 +9,7 @@
   - Drag to select an area. Releasing the mouse saves it to the library. To adjust the selection before saving, hold **Shift** while releasing: you can then drag the handles or move the selection, and press **Enter** or double-click to save.
   - **F** saves the whole monitor under the pointer. **A** saves all monitors as one image.
   - **Esc** or a right-click steps back: it drops a selection you are dragging or adjusting, so you can choose again on the same frozen screen. With nothing selected, it closes the overlay without saving. The loupe next to the pointer shows the pixels under it, with their position and colour.
+- After every capture, the image is saved to the library and then, by default, copied to the clipboard so you can paste it straight away. Under **Settings > After a capture** you can instead open it in the editor, do both, or only save it.
 - In the editor:
   - Shapes: pick **Rectangle** (R), **Ellipse** (E), **Arrow** (A), or **Line** (L) and drag. Hold **Shift** for squares and circles, or lines and arrows in 45° steps; Shift works the same way while dragging a handle. **Fill** fills rectangles and ellipses with the colour.
   - **Text** (T): click to type; click an existing text to edit it. Enter starts a new line; Esc, Ctrl+Enter, or clicking elsewhere finishes. Empty text removes the label. **Callout** (K): drag from what to point at to where the bubble goes, then type; with Select, drag the tail's handle to re-aim it. **Step** (N): click to add the next numbered circle; steps renumber when one is deleted. With Select, double-click a text or callout to edit it. **Size** sets the font size in image pixels. Shortcuts are off while typing.
@@ -25,4 +26,4 @@
 
 - Captures: `%LOCALAPPDATA%\local.snapshotmanager.desktop\library\<capture id>\`, with `original.png` (lossless and never modified), `metadata.json` (time, size, source), `thumbnail.png` (rebuilt from the original if missing), and `edits.json` (annotations and an optional `crop` rectangle: `version` 1, coordinates in the original's pixels; written by the editor).
 - To run against a different library folder, for example a test library under `.operator\`, set `SNAPSHOT_MANAGER_LIBRARY` to that folder before starting the app.
-- Settings: `%APPDATA%\local.snapshotmanager.desktop\settings.json` (capture hotkey and the editor's last colour and width). `SNAPSHOT_MANAGER_LIBRARY` does not move it.
+- Settings: `%APPDATA%\local.snapshotmanager.desktop\settings.json` (capture hotkey, the after-capture action, and the editor's last colour and width). `SNAPSHOT_MANAGER_LIBRARY` does not move it.

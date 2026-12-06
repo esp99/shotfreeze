@@ -17,8 +17,15 @@ const EDITOR_LABEL_PREFIX: &str = "editor-";
 /// thread, and creating a window from there can deadlock on Windows.
 #[tauri::command]
 pub async fn open_capture(app: AppHandle, id: String) -> Result<(), String> {
+    open_editor_window(&app, &id)
+}
+
+/// Opens the editor window for a capture, or brings its window forward if it is already
+/// open. Also used after a capture when the after-capture setting opens the editor. Must
+/// not be called on the main thread (see `open_capture`).
+pub fn open_editor_window(app: &AppHandle, id: &str) -> Result<(), String> {
     // Validates the ID and confirms the capture exists before a window is made for it.
-    let metadata = app.state::<AppState>().library.get_capture(&id)?;
+    let metadata = app.state::<AppState>().library.get_capture(id)?;
     let label = format!("{EDITOR_LABEL_PREFIX}{}", metadata.id);
     if let Some(window) = app.get_webview_window(&label) {
         let _ = window.unminimize();
@@ -28,7 +35,7 @@ pub async fn open_capture(app: AppHandle, id: String) -> Result<(), String> {
     }
 
     let title = format!("Capture {}", metadata.captured_at.format("%Y-%m-%d %H:%M:%S"));
-    WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(format!("editor.html?id={}", metadata.id).into()))
+    WebviewWindowBuilder::new(app, &label, WebviewUrl::App(format!("editor.html?id={}", metadata.id).into()))
         .title(title)
         .inner_size(1200.0, 800.0)
         .min_inner_size(480.0, 320.0)

@@ -21,6 +21,11 @@ pub struct Settings {
     /// Colour, stroke width, and fill the editor uses for new annotations. Remembered so the
     /// next editing session starts with the last choice.
     pub editor_style: EditorStyle,
+    /// What happens after a capture has been saved to the library. An unknown value (for
+    /// example from a newer version) falls back to the default instead of making the whole
+    /// file unreadable, which would also lose the hotkey.
+    #[serde(deserialize_with = "after_capture_or_default")]
+    pub after_capture: AfterCapture,
 }
 
 impl Default for Settings {
@@ -28,8 +33,45 @@ impl Default for Settings {
         Settings {
             capture_hotkey: DEFAULT_CAPTURE_HOTKEY.to_string(),
             editor_style: EditorStyle::default(),
+            after_capture: AfterCapture::default(),
         }
     }
+}
+
+/// The action run after every capture. The capture is always saved to the library first.
+/// Stored in `settings.json` as `"save"`, `"copy"`, `"edit"`, or `"copyAndEdit"`.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum AfterCapture {
+    /// Only save to the library.
+    Save,
+    /// Also put the image on the clipboard, ready to paste.
+    #[default]
+    Copy,
+    /// Also open the capture in the editor.
+    Edit,
+    /// Copy to the clipboard and open the editor.
+    CopyAndEdit,
+}
+
+impl AfterCapture {
+    pub fn copies(self) -> bool {
+        matches!(self, AfterCapture::Copy | AfterCapture::CopyAndEdit)
+    }
+
+    pub fn opens_editor(self) -> bool {
+        matches!(self, AfterCapture::Edit | AfterCapture::CopyAndEdit)
+    }
+}
+
+/// Reads `afterCapture` as any JSON value first and only then tries to turn it into an
+/// `AfterCapture`, so a value this version does not know becomes the default.
+fn after_capture_or_default<'de, D>(deserializer: D) -> Result<AfterCapture, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 /// Annotation style chosen in the editor. Mirrors `Style` in `src/editor/model.ts`.
@@ -141,6 +183,38 @@ mod tests {
         assert!(text.contains("\"editorStyle\""), "camelCase field names: {text}");
         assert_eq!(SettingsFile::new(&dir).load(), settings);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn after_capture_defaults_to_copy_and_survives_saving() {
+        let old: Settings = serde_json::from_str(r#"{ "captureHotkey": "Ctrl+Shift+S" }"#).unwrap();
+        assert_eq!(old.after_capture, AfterCapture::Copy);
+
+        let dir = temp_config_dir("after-capture");
+        let file = SettingsFile::new(&dir);
+        let mut settings = file.load();
+        settings.after_capture = AfterCapture::CopyAndEdit;
+        file.save(&settings).unwrap();
+        let text = fs::read_to_string(dir.join("settings.json")).unwrap();
+        assert!(text.contains(r#""afterCapture": "copyAndEdit""#), "{text}");
+        assert_eq!(SettingsFile::new(&dir).load().after_capture, AfterCapture::CopyAndEdit);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unknown_after_capture_keeps_the_other_settings() {
+        let settings: Settings =
+            serde_json::from_str(r#"{ "captureHotkey": "Ctrl+Shift+S", "afterCapture": "upload" }"#).unwrap();
+        assert_eq!(settings.capture_hotkey, "Ctrl+Shift+S");
+        assert_eq!(settings.after_capture, AfterCapture::default());
+    }
+
+    #[test]
+    fn after_capture_actions() {
+        assert!(!AfterCapture::Save.copies() && !AfterCapture::Save.opens_editor());
+        assert!(AfterCapture::Copy.copies() && !AfterCapture::Copy.opens_editor());
+        assert!(!AfterCapture::Edit.copies() && AfterCapture::Edit.opens_editor());
+        assert!(AfterCapture::CopyAndEdit.copies() && AfterCapture::CopyAndEdit.opens_editor());
     }
 
     #[test]

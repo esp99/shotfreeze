@@ -23,6 +23,8 @@ const captureError = element<HTMLParagraphElement>('#capture-error');
 const emptyLibrary = element<HTMLParagraphElement>('#empty-library');
 const emptyHotkey = element<HTMLElement>('#empty-hotkey');
 const libraryFolder = element<HTMLElement>('#library-folder');
+const afterCaptureSelect = element<HTMLSelectElement>('#after-capture');
+const afterCaptureStatus = element<HTMLParagraphElement>('#after-capture-status');
 
 const protocolUrl = await invoke<string>('snapshot_protocol_url');
 
@@ -157,6 +159,17 @@ hotkeyForm.addEventListener('submit', async (event) => {
   }
 });
 
+afterCaptureSelect.addEventListener('change', async () => {
+  try {
+    afterCaptureSelect.value = await invoke<string>('set_after_capture', { action: afterCaptureSelect.value });
+    afterCaptureStatus.classList.remove('error');
+    afterCaptureStatus.textContent = 'Saved. Every capture is saved to the library first.';
+  } catch (error) {
+    afterCaptureStatus.classList.add('error');
+    afterCaptureStatus.textContent = String(error);
+  }
+});
+
 settingsToggle.addEventListener('click', () => {
   settingsPanel.hidden = !settingsPanel.hidden;
   settingsToggle.setAttribute('aria-expanded', String(!settingsPanel.hidden));
@@ -176,4 +189,5 @@ await listen<string>('capture-failed', (event) => showCaptureError(event.payload
 
 libraryFolder.textContent = await invoke<string>('library_folder');
 showHotkeyStatus(await invoke<HotkeyStatus>('get_hotkey_status'));
+afterCaptureSelect.value = await invoke<string>('get_after_capture');
 await refreshCaptures();

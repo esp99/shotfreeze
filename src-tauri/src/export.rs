@@ -14,6 +14,7 @@
 use crate::library::write_file_atomically;
 use crate::AppState;
 use chrono::{DateTime, Local};
+use image::RgbaImage;
 use std::path::{Path, PathBuf};
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Manager, WebviewWindow};
@@ -47,6 +48,12 @@ pub async fn copy_png_to_clipboard(app: AppHandle, request: Request<'_>) -> Resu
     let image = image::load_from_memory_with_format(png, image::ImageFormat::Png)
         .map_err(|e| format!("Could not read the edited image: {e}"))?
         .to_rgba8();
+    copy_image_to_clipboard(&app, image)
+}
+
+/// Puts RGBA pixels on the clipboard as an image other apps can paste. Used by the
+/// editor's Copy, the library's Copy, and the after-capture copy.
+pub fn copy_image_to_clipboard(app: &AppHandle, image: RgbaImage) -> Result<(), String> {
     let (width, height) = image.dimensions();
     let clipboard_image = tauri::image::Image::new_owned(image.into_raw(), width, height);
     app.clipboard()

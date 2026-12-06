@@ -45,6 +45,18 @@ form {
   gap: 8px;
 }
 
+select {
+  padding: 6px 8px;
+  border: 1px solid #c4cad1;
+  border-radius: 4px;
+  font: inherit;
+  background: #fff;
+}
+
+.panel p + h2 {
+  margin-top: 14px;
+}
+
 input {
   flex: 0 1 260px;
   padding: 6px 8px;
