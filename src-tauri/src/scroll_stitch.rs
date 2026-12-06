@@ -226,11 +226,12 @@ impl AnalysedFrame {
         let bucket_count = width.div_ceil(SIGNATURE_BUCKET_WIDTH).clamp(1, MAX_SIGNATURE_BUCKETS);
         let mut signatures = Vec::with_capacity(image.height() as usize);
         let mut textured = Vec::with_capacity(image.height() as usize);
-        // `chunks_exact` walks the raw bytes one row at a time.
+        // `chunks_exact` walks the raw bytes one row at a time. Further down,
+        // `as_chunks::<4>().0` views a row as pixels: an array of `[u8; 4]` (RGBA).
         for row in image.as_raw().chunks_exact(row_bytes.max(1)) {
             signatures.push(row_signature(row, bucket_count));
             let first_pixel = &row[0..4];
-            textured.push(row.chunks_exact(4).any(|pixel| !pixels_match(pixel, first_pixel)));
+            textured.push(row.as_chunks::<4>().0.iter().any(|pixel| !pixels_match(pixel, first_pixel)));
         }
         AnalysedFrame { image, signatures, textured }
     }
@@ -254,7 +255,7 @@ fn row_signature(row: &[u8], bucket_count: usize) -> Vec<u8> {
             let start = bucket * pixels / bucket_count;
             let end = ((bucket + 1) * pixels / bucket_count).max(start + 1).min(pixels);
             let sum: u32 = row[start * 4..end * 4]
-                .chunks_exact(4)
+                .as_chunks::<4>().0.iter()
                 .map(|pixel| (pixel[0] as u32 + 2 * pixel[1] as u32 + pixel[2] as u32) / 4)
                 .sum();
             (sum / (end - start) as u32) as u8
@@ -367,7 +368,7 @@ fn verify_shift(previous: &AnalysedFrame, current: &AnalysedFrame, band: std::op
     // How many rows differ in each column.
     let mut column_misses = vec![0usize; width];
     for &row in &rows {
-        let pixel_pairs = previous.row(row + shift).chunks_exact(4).zip(current.row(row).chunks_exact(4));
+        let pixel_pairs = previous.row(row + shift).as_chunks::<4>().0.iter().zip(current.row(row).as_chunks::<4>().0.iter());
         for (column, (old, new)) in pixel_pairs.enumerate() {
             if !pixels_match(old, new) {
                 column_misses[column] += 1;
@@ -393,7 +394,7 @@ fn rows_match_ignoring(a: &[u8], b: &[u8], ignored: Option<&[bool]>) -> bool {
     let width = a.len() / 4;
     let allowed_odd_pixels = MIN_ODD_PIXELS_PER_ROW.max(width / ODD_PIXELS_PER_ROW_DIVISOR);
     let mut odd_pixels = 0;
-    for (column, (pixel_a, pixel_b)) in a.chunks_exact(4).zip(b.chunks_exact(4)).enumerate() {
+    for (column, (pixel_a, pixel_b)) in a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0.iter()).enumerate() {
         let column_ignored = ignored.is_some_and(|ignored| ignored[column]);
         if !column_ignored && !pixels_match(pixel_a, pixel_b) {
             odd_pixels += 1;

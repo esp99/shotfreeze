@@ -19,7 +19,7 @@
 //! Every overlay page gets the same window size as its monitor in physical pixels, so
 //! its canvas can map one canvas pixel to one captured pixel on any display scaling.
 
-use crate::capture::{self, FrozenMonitor, PixelRect};
+use crate::capture::{self, DesktopRect, FrozenMonitor, PixelRect};
 use image::RgbaImage;
 use crate::library::CaptureSource;
 use crate::window_list::{self, ScreenWindow};
@@ -202,6 +202,11 @@ fn watch_for_stuck_overlays(app: &AppHandle, session_id: u64) {
 
 /// Hides the overlays, drops the frozen frames, and allows the next capture.
 fn end_session(app: &AppHandle) {
+    hide_overlays_and_drop_session(app);
+    release_capture_lock(app);
+}
+
+fn hide_overlays_and_drop_session(app: &AppHandle) {
     let state = app.state::<OverlayState>();
     state.session.lock().unwrap().take();
     for (label, window) in app.webview_windows() {
@@ -209,7 +214,12 @@ fn end_session(app: &AppHandle) {
             let _ = window.hide();
         }
     }
-    state.active.store(false, Ordering::SeqCst);
+}
+
+/// Allows the next capture. A scrolling capture keeps the lock after the overlays close
+/// and calls this when it is done, so the hotkey cannot start a capture meanwhile.
+pub fn release_capture_lock(app: &AppHandle) {
+    app.state::<OverlayState>().active.store(false, Ordering::SeqCst);
 }
 
 /// Ends the capture without saving, e.g. when an overlay is closed with Alt+F4.
@@ -219,7 +229,7 @@ pub fn cancel(app: &AppHandle) {
     }
 }
 
-fn report_failure(app: &AppHandle, error: String) {
+pub fn report_failure(app: &AppHandle, error: String) {
     eprintln!("Capture failed: {error}");
     let _ = app.emit("capture-failed", error);
 }
@@ -301,16 +311,19 @@ pub fn overlay_ready(window: WebviewWindow, session_id: u64) {
 /// Ends the capture session `session_id` and hands back its frozen frames, or `None` if
 /// that session is no longer current (already confirmed or cancelled).
 fn finish_session(app: &AppHandle, session_id: u64) -> Option<CaptureSession> {
-    let session = {
-        let mut slot = app.state::<OverlayState>().inner().session.lock().unwrap();
-        if slot.as_ref().map(|s| s.id) != Some(session_id) {
-            return None;
-        }
-        slot.take()
-    };
+    let session = take_session(app, session_id)?;
     // Hide the overlays right away; encoding the PNG happens in the background.
     end_session(app);
-    session
+    Some(session)
+}
+
+/// Takes the session's data out of the shared state if `session_id` is still current.
+fn take_session(app: &AppHandle, session_id: u64) -> Option<CaptureSession> {
+    let mut slot = app.state::<OverlayState>().inner().session.lock().unwrap();
+    if slot.as_ref().map(|s| s.id) != Some(session_id) {
+        return None;
+    }
+    slot.take()
 }
 
 /// Builds the image from the frozen frames and saves it to the library on a background
@@ -322,19 +335,21 @@ fn save_in_background<F>(app: AppHandle, session: CaptureSession, make_capture: 
 where
     F: FnOnce(&[FrozenMonitor]) -> Result<(RgbaImage, CaptureSource), String> + Send + 'static,
 {
-    std::thread::spawn(move || {
-        let state = app.state::<AppState>();
-        let saved = make_capture(&session.monitors).and_then(|(image, source)| {
-            let metadata = state.library.save_capture(&image, source)?;
-            Ok((image, metadata))
-        });
-        let (image, metadata) = match saved {
-            Ok(saved) => saved,
-            Err(error) => return report_failure(&app, error),
-        };
-        let _ = app.emit("library-changed", &metadata.id);
-        run_after_capture_action(&app, image, &metadata.id);
+    std::thread::spawn(move || match make_capture(&session.monitors) {
+        Ok((image, source)) => save_capture(&app, image, source),
+        Err(error) => report_failure(&app, error),
     });
+}
+
+/// Saves a finished capture to the library, tells the library window, and runs the
+/// after-capture action. Also used by the scrolling capture.
+pub fn save_capture(app: &AppHandle, image: RgbaImage, source: CaptureSource) {
+    let metadata = match app.state::<AppState>().library.save_capture(&image, source) {
+        Ok(metadata) => metadata,
+        Err(error) => return report_failure(app, error),
+    };
+    let _ = app.emit("library-changed", &metadata.id);
+    run_after_capture_action(app, image, &metadata.id);
 }
 
 /// Runs the after-capture setting once the capture is safely in the library: copies the
@@ -423,6 +438,39 @@ pub fn overlay_confirm_window(app: AppHandle, session_id: u64, window: usize, co
         let image = capture::compose(monitors, bounds)?;
         Ok((image, CaptureSource::Window { title: picked.title }))
     });
+}
+
+/// Starts a scrolling capture of `area` (a selected region or the hovered window, in
+/// desktop pixels). The area is cut to the monitor that holds its centre, because the
+/// grabs come from one monitor. The overlays close, but the capture lock stays taken
+/// until the scrolling capture ends (see `scroll_capture.rs`).
+#[tauri::command]
+pub fn overlay_scroll_capture(app: AppHandle, session_id: u64, area: DesktopRect) {
+    let Some(session) = take_session(&app, session_id) else { return };
+    hide_overlays_and_drop_session(&app);
+    let centre_x = area.x as i64 + area.width as i64 / 2;
+    let centre_y = area.y as i64 + area.height as i64 / 2;
+    let monitor = session.monitors.iter().find(|m| {
+        let b = m.bounds();
+        (b.x as i64..b.x as i64 + b.width as i64).contains(&centre_x)
+            && (b.y as i64..b.y as i64 + b.height as i64).contains(&centre_y)
+    });
+    let target = monitor.and_then(|monitor| {
+        let region = area.intersection(&monitor.bounds())?;
+        Some(crate::scroll_capture::ScrollTarget {
+            monitor_name: monitor.name.clone(),
+            monitor_bounds: monitor.bounds(),
+            monitor_scale: monitor.scale_factor,
+            region,
+        })
+    });
+    match target {
+        Some(target) => crate::scroll_capture::start(&app, target),
+        None => {
+            release_capture_lock(&app);
+            report_failure(&app, "The scrolling capture area is not on a monitor.".to_string());
+        }
+    }
 }
 
 #[tauri::command]

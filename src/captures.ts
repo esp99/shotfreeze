@@ -4,7 +4,8 @@ export type CaptureSource =
   | { kind: 'monitor'; name: string }
   | { kind: 'allMonitors'; monitors: number }
   | { kind: 'window'; title: string }
-  | { kind: 'region'; monitor: string; x: number; y: number };
+  | { kind: 'region'; monitor: string; x: number; y: number }
+  | { kind: 'scrolling'; monitor: string; x: number; y: number };
 
 export interface CaptureMetadata {
   id: string;
@@ -30,5 +31,7 @@ export function describeSource(source: CaptureSource): string {
       return `Window "${source.title}"`;
     case 'region':
       return `Region on ${monitorLabel(source.monitor)} at ${source.x}, ${source.y}`;
+    case 'scrolling':
+      return `Scrolling capture on ${monitorLabel(source.monitor)} at ${source.x}, ${source.y}`;
   }
 }

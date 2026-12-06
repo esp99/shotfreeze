@@ -44,6 +44,8 @@ pub enum CaptureSource {
     /// A region selected in the overlay. `x` and `y` are its top-left corner in
     /// physical desktop pixels, so captures from the same spot can be compared.
     Region { monitor: String, x: i32, y: i32 },
+    /// A scrolling capture of a region (see `scroll_capture.rs`); `x` and `y` as for `Region`.
+    Scrolling { monitor: String, x: i32, y: i32 },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

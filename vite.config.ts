@@ -10,12 +10,14 @@ export default defineConfig({
     watch: { ignored: ['**/.claude/**', '**/.operator/**', '**/src-tauri/**'] },
   },
   build: {
-    // One page per kind of window: the library, the capture overlay, and the editor.
+    // One page per kind of window: the library, the capture overlay, the editor, and the
+    // scrolling capture control.
     rollupOptions: {
       input: {
         main: 'index.html',
         overlay: 'overlay.html',
         editor: 'editor.html',
+        scrollControl: 'scroll-control.html',
       },
     },
   },

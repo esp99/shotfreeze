@@ -13,6 +13,10 @@
 // captures. F captures the whole monitor under the pointer and A all monitors as one
 // image. Esc steps back: it drops a selection being dragged or adjusted and returns to
 // choosing on the same frozen screen; with nothing selected it cancels the capture.
+//
+// S switches to scrolling capture: the next window click or dragged area is captured
+// while the app scrolls it (`scroll_capture.rs`) instead of as a still image. With an
+// adjustable selection on screen, S starts the scrolling capture of it right away.
 import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
@@ -105,6 +109,8 @@ let hover: HoverTarget | null = null;
 let pointer: PixelPoint | null = null;
 let pointerClient = { x: 0, y: 0 };
 let renderQueued = false;
+/** True after S: the next capture is a scrolling capture. Shared by all overlays. */
+let scrollMode = false;
 
 // ---- Coordinates ----
 
@@ -281,6 +287,7 @@ function resetAfterCapture() {
   selectionOnAnotherOverlay = false;
   hover = null;
   pointer = null;
+  scrollMode = false;
   loupe.hidden = true;
   screen.clearRect(0, 0, screenCanvas.width, screenCanvas.height);
 }
@@ -288,6 +295,10 @@ function resetAfterCapture() {
 function confirmSelection() {
   if (!frame || !selection) return;
   const { width, height } = selectionSize(selection);
+  if (scrollMode) {
+    startScrollingCapture({ x: frame.x + selection.left, y: frame.y + selection.top, width, height });
+    return;
+  }
   invoke('overlay_confirm', {
     sessionId: frame.sessionId,
     selection: { x: selection.left, y: selection.top, width, height },
@@ -304,8 +315,35 @@ function captureFullScreen(which: 'monitor' | 'all') {
 
 function captureHoveredWindow(target: HoverTarget) {
   if (!frame) return;
+  if (scrollMode) {
+    startScrollingCapture(target.bounds);
+    return;
+  }
   invoke('overlay_confirm_window', { sessionId: frame.sessionId, window: target.window, control: target.control });
   resetAfterCapture();
+}
+
+/** Hands `area` (desktop pixels) to the scrolling capture and closes the overlays. */
+function startScrollingCapture(area: DesktopRect) {
+  if (!frame) return;
+  invoke('overlay_scroll_capture', { sessionId: frame.sessionId, area });
+  resetAfterCapture();
+}
+
+/** S: start scrolling capture of the adjustable selection, or switch scroll mode on or off. */
+function scrollKey() {
+  if (mode.kind === 'adjusting' && selection) {
+    scrollMode = true;
+    confirmSelection();
+  } else if (mode.kind === 'idle') {
+    setScrollMode(!scrollMode);
+  }
+}
+
+function setScrollMode(on: boolean) {
+  scrollMode = on;
+  emit('overlay-scroll-mode', { from: windowLabel, on });
+  requestRender();
 }
 
 /**
@@ -320,6 +358,8 @@ function stepBackOrCancel(ctrlHeld: boolean) {
     stepBack(ctrlHeld);
   } else if (selectionOnAnotherOverlay) {
     emit('overlay-step-back', windowLabel);
+  } else if (scrollMode) {
+    setScrollMode(false);
   } else {
     cancelCapture();
   }
@@ -516,10 +556,12 @@ function colourAt(p: PixelPoint): string {
 function updateHint() {
   hint.textContent =
     mode.kind === 'idle'
-      ? 'Click a window to capture it (hold Ctrl for a control) · Drag to select an area · Shift to adjust · F full screen · A all monitors · Esc to cancel'
+      ? scrollMode
+        ? 'Scrolling capture: click the window or drag over the area to scroll · Esc to go back'
+        : 'Click a window to capture it (hold Ctrl for a control) · Drag to select an area · Shift to adjust · S scrolling capture · F full screen · A all monitors · Esc to cancel'
       : mode.kind === 'drawing'
         ? ''
-        : 'Drag the edges to adjust · Enter to capture · Esc to select again';
+        : 'Drag the edges to adjust · Enter to capture · S scrolling capture · Esc to select again';
   // Step out of the way when the pointer comes near the hint.
   hint.classList.toggle('at-bottom', pointerClient.y < 80);
 }
@@ -684,6 +726,8 @@ window.addEventListener('keydown', (event) => {
     captureFullScreen('monitor');
   } else if (plainKey && event.key.toLowerCase() === 'a' && mode.kind !== 'drawing') {
     captureFullScreen('all');
+  } else if (plainKey && event.key.toLowerCase() === 's' && mode.kind !== 'drawing') {
+    scrollKey();
   } else if (event.key === 'Enter' && selection && mode.kind === 'adjusting') {
     event.preventDefault();
     confirmSelection();
@@ -713,6 +757,11 @@ await listen<{ from: string; target: HoverTarget | null }>('overlay-hover', (eve
 });
 await listen<boolean>('overlay-ctrl', (event) => {
   if (pointer && mode.kind === 'idle') updateHover(event.payload);
+});
+await listen<{ from: string; on: boolean }>('overlay-scroll-mode', (event) => {
+  if (event.payload.from === windowLabel) return;
+  scrollMode = event.payload.on;
+  requestRender();
 });
 await listen('overlay-session', () => loadSession());
 await loadSession();

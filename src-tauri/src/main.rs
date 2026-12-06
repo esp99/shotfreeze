@@ -8,6 +8,7 @@ mod hotkey;
 mod library;
 mod overlay;
 mod protocol;
+mod scroll_capture;
 mod scroll_stitch;
 mod settings;
 mod tray;
@@ -158,12 +159,17 @@ fn set_after_capture(state: State<AppState>, action: AfterCapture) -> Result<Aft
 }
 
 fn main() {
-    tauri::Builder::default()
-        // Must be registered first: a second launch just brings the running app forward
-        // instead of starting another tray icon that would fight over the hotkey.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+    let mut builder = tauri::Builder::default();
+    // Must be registered first: a second launch just brings the running app forward
+    // instead of starting another tray icon that would fight over the hotkey.
+    // SNAPSHOT_MANAGER_ALLOW_SECOND_INSTANCE=1 skips this, so a test build can run next
+    // to the installed app.
+    if std::env::var_os("SNAPSHOT_MANAGER_ALLOW_SECOND_INSTANCE").is_none() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main_window(app);
-        }))
+        }));
+    }
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(
@@ -201,6 +207,7 @@ fn main() {
                 hotkey_status: Mutex::new(HotkeyStatus::default()),
             });
             app.manage(overlay::OverlayState::default());
+            app.manage(scroll_capture::ScrollCaptureState::default());
             app.manage(editor::QuitState::default());
 
             tray::create_tray(app)?;
@@ -247,6 +254,9 @@ fn main() {
             overlay::overlay_confirm_all,
             overlay::overlay_confirm_window,
             overlay::overlay_cancel,
+            overlay::overlay_scroll_capture,
+            scroll_capture::scroll_capture_status,
+            scroll_capture::scroll_capture_request,
             load_edits,
             save_edits,
             library_folder,
