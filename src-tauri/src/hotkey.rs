@@ -96,6 +96,11 @@ pub fn publish_status(app: &AppHandle, status: &HotkeyStatus) {
 }
 
 fn report_conflict(app: &AppHandle, error: &str) {
+    // A test build running next to the installed app (see main.rs) always loses the
+    // hotkey to it; the library page still shows the error, so skip the pop-up.
+    if std::env::var_os("SNAPSHOT_MANAGER_ALLOW_SECOND_INSTANCE").is_some() {
+        return;
+    }
     app.dialog()
         .message(format!(
             "{error}\n\nYou can still capture from the tray icon, or choose a different hotkey in Snapshot Manager."
