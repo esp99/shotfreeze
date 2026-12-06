@@ -2,6 +2,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { type CaptureMetadata, describeSource } from './captures';
+import { showContextMenu } from './context-menu';
 
 interface HotkeyStatus {
   shortcut: string;
@@ -57,6 +58,41 @@ function actionButton(label: string, onClick: (button: HTMLButtonElement) => voi
   return button;
 }
 
+/** Shows a short message at the bottom of the window for a moment, e.g. "Path copied". */
+let noticeTimer = 0;
+function showNotice(text: string) {
+  let notice = document.querySelector<HTMLDivElement>('#notice');
+  if (!notice) {
+    notice = document.createElement('div');
+    notice.id = 'notice';
+    notice.setAttribute('role', 'status');
+    document.body.append(notice);
+  }
+  notice.textContent = text;
+  notice.hidden = false;
+  window.clearTimeout(noticeTimer);
+  noticeTimer = window.setTimeout(() => (notice.hidden = true), 2000);
+}
+
+/**
+ * The first click arms a Delete button or menu item ("Confirm delete"); a second click
+ * within 3 seconds deletes. Returns true when the capture is being deleted.
+ */
+function armOrDelete(button: HTMLButtonElement, id: string): boolean {
+  if (button.classList.contains('confirm')) {
+    invoke('delete_capture', { id }).catch(showCaptureError);
+    return true;
+  }
+  const label = button.textContent;
+  button.classList.add('confirm');
+  button.textContent = 'Confirm delete';
+  window.setTimeout(() => {
+    button.classList.remove('confirm');
+    button.textContent = label;
+  }, 3000);
+  return false;
+}
+
 /** Briefly replaces a button's label, e.g. "Copied". */
 function flashLabel(button: HTMLButtonElement, text: string) {
   const original = button.dataset.label ?? button.textContent ?? '';
@@ -68,6 +104,12 @@ function flashLabel(button: HTMLButtonElement, text: string) {
 function createCard(capture: CaptureMetadata): HTMLLIElement {
   const card = document.createElement('li');
   card.className = 'card';
+
+  // The actions on a capture, shared by the card's buttons and its right-click menu.
+  const openInEditor = () => invoke('open_capture', { id: capture.id }).catch(showCaptureError);
+  const copyImage = () => invoke('copy_capture_to_clipboard', { id: capture.id });
+  const showInFolder = () => invoke('reveal_capture', { id: capture.id }).catch(showCaptureError);
+
 
   const open = document.createElement('button');
   open.type = 'button';
@@ -82,7 +124,7 @@ function createCard(capture: CaptureMetadata): HTMLLIElement {
   image.width = capture.width;
   image.height = capture.height;
   open.append(image);
-  open.addEventListener('click', () => invoke('open_capture', { id: capture.id }).catch(showCaptureError));
+  open.addEventListener('click', () => openInEditor());
 
   const info = document.createElement('div');
   info.className = 'card-info';
@@ -98,27 +140,41 @@ function createCard(capture: CaptureMetadata): HTMLLIElement {
   actions.className = 'card-actions';
   actions.append(
     actionButton('Copy', (button) => {
-      invoke('copy_capture_to_clipboard', { id: capture.id })
+      copyImage()
         .then(() => flashLabel(button, 'Copied'))
         .catch(showCaptureError);
     }),
-    actionButton('Show in folder', () => {
-      invoke('reveal_capture', { id: capture.id }).catch(showCaptureError);
-    }),
-    actionButton('Delete', (button) => {
-      // The first click arms the button, a second click within 3 seconds deletes.
-      if (button.classList.contains('confirm')) {
-        invoke('delete_capture', { id: capture.id }).catch(showCaptureError);
-        return;
-      }
-      button.classList.add('confirm');
-      button.textContent = 'Confirm delete';
-      window.setTimeout(() => {
-        button.classList.remove('confirm');
-        button.textContent = 'Delete';
-      }, 3000);
-    }),
+    actionButton('Show in folder', showInFolder),
+    actionButton('Delete', (button) => armOrDelete(button, capture.id)),
   );
+
+  // Right-click (or the keyboard's menu key) opens the app's own menu for this capture.
+  card.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+    // A menu opened from the keyboard has no pointer position; use the thumbnail instead.
+    let { clientX: x, clientY: y } = event;
+    if (x === 0 && y === 0) {
+      const box = open.getBoundingClientRect();
+      x = box.left + 12;
+      y = box.top + 12;
+    }
+    showContextMenu(x, y, [
+      { label: 'Open in editor', run: () => void openInEditor() },
+      {
+        label: 'Copy image',
+        run: () => void copyImage().then(() => showNotice('Image copied')).catch(showCaptureError),
+      },
+      {
+        label: 'Copy file path',
+        run: () =>
+          void invoke<string>('copy_capture_path', { id: capture.id })
+            .then((path) => showNotice(`Copied ${path}`))
+            .catch(showCaptureError),
+      },
+      { label: 'Show in folder', run: () => void showInFolder() },
+      { label: 'Delete', danger: true, run: (item) => (armOrDelete(item, capture.id) ? undefined : 'keep-open') },
+    ]);
+  });
 
   card.append(open, info, actions);
   return card;

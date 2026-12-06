@@ -6,12 +6,13 @@
 - `src-tauri/src/capture.rs` freezes every monitor with the `xcap` crate, crops selections from the frozen frames, and stitches rectangles that cross monitors (`compose`).
 - `src-tauri/src/window_list.rs` lists the windows on screen (and their controls) when a capture starts, through the Win32 API (`windows` crate).
 - `src-tauri/src/overlay.rs` runs a capture session. It creates one overlay window per monitor and reuses it, shows the overlays, saves the confirmed region, and then runs the after-capture action (copy and/or open the editor). The module comment describes the whole flow.
-- `src-tauri/src/protocol.rs` serves frozen frames, thumbnails, and originals to the pages at `http://snapshot.localhost/...`.
+- `src-tauri/src/protocol.rs` serves frozen frames, thumbnails, and originals to the pages at `http://snapshot.localhost/...`. These URLs exist only inside the app's WebViews; they are not a network server.
 - `src-tauri/src/editor.rs` opens one editor window per capture (`open_editor_window`, also used after a capture) and runs the tray's Quit (`quit_after_saving`: asks open editors to save, waits for their answer, then exits).
 - `src-tauri/src/export.rs` copies the edited PNG to the clipboard and saves exports through the save dialog. `copy_image_to_clipboard` is the one clipboard helper for every Copy.
 - `src-tauri/src/library.rs` stores captures, metadata, thumbnails, and edits, one folder per capture. Its unit tests live in the same file.
 - `src-tauri/src/settings.rs` loads and saves `settings.json`, including the after-capture action (`AfterCapture`).
-- `src/main.ts` is the main window: the library grid and the hotkey setting.
+- `src/main.ts` is the main window: the library grid, its cards and their right-click menu, and the settings.
+- `src/context-menu.ts` is the small right-click menu the library uses instead of the WebView's own.
 - `src/overlay.ts` is the capture overlay: window hover, selection, handles, loupe, and the F/A shortcuts. All positions are in the monitor's physical pixels.
 - `src/editor.ts` sets up the editor window: it calls the `install…` functions of the modules below, in order, and opens the capture. The modules call each other's functions but run no setup code when imported.
   - Window code in `src/editor/`: `state.ts` (the shared state, one documented object, and derived getters such as `currentDocument`), `dom.ts` (page elements and status messages), `view.ts` (drawing the canvas, zoom and pan, pointer-to-image coordinates), `edits.ts` (commit, undo/redo, selection, autosave), `toolbar.ts` (tool choice, crop apply/cancel/reset, style and font size, toolbar wiring), `text-editing.ts` (typing into labels, placing labels), `copy-export.ts`, `pointer.ts` (gestures, cursor, wheel), `keyboard.ts` (shortcuts), and `lifecycle.ts` (loading, and saving on close or Quit).

@@ -81,6 +81,19 @@ fn reveal_capture(state: State<AppState>, id: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Puts the full path of the capture's original PNG on the clipboard as text and returns
+/// it, so the library can show what was copied. The path is the untouched capture; edits
+/// live next to it in `edits.json` and are only applied by Copy or Export in the editor.
+#[tauri::command]
+fn copy_capture_path(app: AppHandle, state: State<AppState>, id: String) -> Result<String, String> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    let path = state.library.original_path(&id)?.display().to_string();
+    app.clipboard()
+        .write_text(path.clone())
+        .map_err(|e| format!("Could not copy to the clipboard: {e}"))?;
+    Ok(path)
+}
+
 #[tauri::command]
 fn get_capture(state: State<AppState>, id: String) -> Result<CaptureMetadata, String> {
     state.library.get_capture(&id)
@@ -157,12 +170,17 @@ fn set_after_capture(state: State<AppState>, action: AfterCapture) -> Result<Aft
 }
 
 fn main() {
-    tauri::Builder::default()
-        // Must be registered first: a second launch just brings the running app forward
-        // instead of starting another tray icon that would fight over the hotkey.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+    let mut builder = tauri::Builder::default();
+    // Must be registered first: a second launch just brings the running app forward
+    // instead of starting another tray icon that would fight over the hotkey.
+    // For testing, SNAPSHOT_MANAGER_ALLOW_SECOND_INSTANCE=1 skips this so a dev build can
+    // run next to the installed app (its hotkey then reports a conflict; use Capture now).
+    if std::env::var_os("SNAPSHOT_MANAGER_ALLOW_SECOND_INSTANCE").is_none() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main_window(app);
-        }))
+        }));
+    }
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(
@@ -232,6 +250,7 @@ fn main() {
             delete_capture,
             copy_capture_to_clipboard,
             reveal_capture,
+            copy_capture_path,
             snapshot_protocol_url,
             editor::open_capture,
             editor::get_editor_style,

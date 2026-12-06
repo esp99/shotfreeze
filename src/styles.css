@@ -181,3 +181,56 @@ button:hover {
   border-color: #b42318;
   color: #fff;
 }
+
+/* The library's right-click menu (src/context-menu.ts). */
+.context-menu {
+  position: fixed;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 170px;
+  padding: 4px;
+  background: #fff;
+  border: 1px solid #d8dde3;
+  border-radius: 6px;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.16);
+}
+
+.context-menu button {
+  padding: 6px 10px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.context-menu button:hover,
+.context-menu button:focus-visible {
+  background: #eef2f6;
+  outline: none;
+}
+
+.context-menu button.danger {
+  color: #b42318;
+}
+
+.context-menu button.confirm {
+  background: #b42318;
+  color: #fff;
+}
+
+#notice {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  max-width: calc(100% - 40px);
+  padding: 8px 14px;
+  border-radius: 6px;
+  background: #1f2328;
+  color: #fff;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
