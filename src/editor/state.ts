@@ -7,7 +7,7 @@ import { effectiveCrop, fullImageBox } from './crop.ts';
 import type { BoxHandle, Handle } from './geometry.ts';
 import { type History, createHistory } from './history.ts';
 import * as labelTools from './label-tools.ts';
-import { type Annotation, type Box, DEFAULT_STYLE, type EditsDocument, type Point, type Style, emptyDocument, findAnnotation } from './model.ts';
+import { type Annotation, type Box, DEFAULT_STYLE, type EditsDocument, type Point, type Style, emptyDocument, findAnnotation, styleFor } from './model.ts';
 import type { Size, Viewport } from './viewport.ts';
 
 /** Size of the selection handles, in CSS pixels. */
@@ -58,10 +58,13 @@ interface EditorState {
    * Changed by toolbar.ts and pointer.ts.
    */
   cropEdit: Box | null;
-  /** Style for new annotations, remembered in settings.json between sessions. Changed by
-   * toolbar.ts and set on load. */
+  /** The shared style saved in settings.json (colour, width, fill): the starting style of
+   * every tool that has no style of its own yet. Set on load and by inspector.ts. */
   defaultStyle: Style;
-  /** Font size for new text, callouts, and steps, in image pixels. Changed by toolbar.ts. */
+  /** Each tool's style for the next annotation it draws, by annotation kind, in the
+   * explicit form (`styleFor`). Changed by inspector.ts; read through `toolStyle`. */
+  toolStyles: Record<string, Style>;
+  /** Font size for new text, callouts, and steps, in image pixels. Changed by inspector.ts. */
   defaultFontSize: number;
   /** Zoom and pan. Changed by view.ts. */
   viewport: Viewport;
@@ -90,6 +93,7 @@ export const state: EditorState = {
   tool: 'select',
   cropEdit: null,
   defaultStyle: DEFAULT_STYLE,
+  toolStyles: {},
   defaultFontSize: labelTools.loadDefaultFontSize(),
   viewport: { scale: 1, offsetX: 0, offsetY: 0 },
   fitMode: true,
@@ -101,6 +105,8 @@ export const state: EditorState = {
 
 /** The document as shown: the draft or the latest committed one, with the text being typed. */
 export const currentDocument = () => labelTools.withTextEdit(state.draft ?? state.history.present, state.textEdit);
+/** The style the tool drawing `kind` gives its next annotation. */
+export const toolStyle = (kind: string): Style => state.toolStyles[kind] ?? styleFor(kind, state.defaultStyle);
 export const selectedAnnotation = () => findAnnotation(currentDocument(), state.selectedId);
 export const pixelRatio = () => window.devicePixelRatio || 1;
 /** The applied crop, or the whole image when there is none. */

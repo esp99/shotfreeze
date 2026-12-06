@@ -157,12 +157,17 @@ fn set_after_capture(state: State<AppState>, action: AfterCapture) -> Result<Aft
 }
 
 fn main() {
-    tauri::Builder::default()
-        // Must be registered first: a second launch just brings the running app forward
-        // instead of starting another tray icon that would fight over the hotkey.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+    let mut builder = tauri::Builder::default();
+    // Must be registered first: a second launch just brings the running app forward
+    // instead of starting another tray icon that would fight over the hotkey.
+    // SNAPSHOT_MANAGER_ALLOW_SECOND_INSTANCE=1 skips it, so a test build can run next to
+    // the installed app.
+    if std::env::var_os("SNAPSHOT_MANAGER_ALLOW_SECOND_INSTANCE").is_none() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main_window(app);
-        }))
+        }));
+    }
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(

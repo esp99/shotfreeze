@@ -14,7 +14,7 @@ import {
   resizeAnnotation,
 } from './geometry.ts';
 import * as labelTools from './label-tools.ts';
-import { type Annotation, type Point, addAnnotation, findAnnotation, isBoxKind, newAnnotationId, replaceAnnotation, styleFor } from './model.ts';
+import { type Annotation, type Point, addAnnotation, findAnnotation, isBoxKind, newAnnotationId, replaceAnnotation } from './model.ts';
 import {
   CLICK_TOLERANCE,
   type DrawingTool,
@@ -25,6 +25,7 @@ import {
   pixelRatio,
   selectedAnnotation,
   state,
+  toolStyle,
 } from './state.ts';
 import { editTextAt, finishTextEdit, placeLabel } from './text-editing.ts';
 import { setTool } from './toolbar.ts';
@@ -58,7 +59,7 @@ function canMoveCropAt(point: Point): boolean {
 
 function newAnnotationTemplate(kind: DrawingTool): Annotation {
   // The explicit style for this kind (lines and arrows, for example, carry no fill).
-  const style = styleFor(kind, state.defaultStyle);
+  const style = toolStyle(kind);
   if (isBoxKind(kind)) return { id: newAnnotationId(), kind, x: 0, y: 0, width: 0, height: 0, style };
   return { id: newAnnotationId(), kind, start: { x: 0, y: 0 }, end: { x: 0, y: 0 }, style };
 }
@@ -129,7 +130,7 @@ function pointerDown(event: PointerEvent) {
     return;
   }
   if (labelTools.isLabelTool(tool)) {
-    const template = labelTools.newLabelTemplate(tool, state.defaultStyle, state.defaultFontSize);
+    const template = labelTools.newLabelTemplate(tool, toolStyle(tool), state.defaultFontSize);
     startGesture(event, { kind: 'place', template, start: point, dragged: false });
     return;
   }
