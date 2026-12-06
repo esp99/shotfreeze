@@ -35,7 +35,7 @@ const arrow: Annotation = {
   kind: 'arrow',
   start: { x: 1, y: 2 },
   end: { x: 100.5, y: 50.25 },
-  style: { color: '#00ff00', strokeWidth: 6 },
+  style: { color: '#00ff00', strokeWidth: 6, arrowHeads: 'end' },
 };
 
 test('a capture without edits opens as an empty document', () => {
@@ -105,8 +105,10 @@ test('document operations never change the previous document', () => {
 });
 
 test('restyling validates the new values', () => {
-  const restyled = restyleAnnotation(rectangle, { color: '#ABCDEF', strokeWidth: 0 });
-  assert.deepEqual(restyled.style, { color: '#abcdef', strokeWidth: 1 });
+  const restyled = restyleAnnotation(rectangle, { color: '#ABCDEF', strokeWidth: -3 });
+  // Closed shapes may have no outline (0); lines and arrows stay at least 1 pixel wide.
+  assert.deepEqual(restyled.style, { color: '#abcdef', strokeWidth: 0 });
+  assert.equal(restyleAnnotation(arrow, { strokeWidth: 0 }).style.strokeWidth, 1);
   assert.deepEqual(restyleAnnotation(rectangle, { color: 'nope' }).style, rectangle.style);
   assert.deepEqual(sanitizeStyle(undefined), DEFAULT_STYLE);
 });
@@ -119,7 +121,7 @@ test('lines, ellipses, and fill survive a save and reload', () => {
     y: 6,
     width: 70,
     height: 30,
-    style: { color: '#0000ff', strokeWidth: 2, fill: true },
+    style: { color: '#0000ff', strokeWidth: 2, fillColor: '#ffd400', fillOpacity: 0.25 },
   };
   const line: Annotation = {
     id: 'l1',
@@ -131,26 +133,44 @@ test('lines, ellipses, and fill survive a save and reload', () => {
   const text = JSON.stringify(serializeEdits({ annotations: [ellipse, line, rectangle] }));
   const parsed = parseEdits(JSON.parse(text));
   assert.deepEqual(parsed, { ok: true, document: { annotations: [ellipse, line, rectangle] }, skipped: 0 });
-  // Unfilled shapes do not gain a `fill` field, so their JSON is the same as before fill existed.
+  // Unfilled shapes gain no fill fields, so their JSON is the same as before fill existed.
   assert.ok(!text.includes('"fill":false'));
+  assert.ok(!text.includes('"fill":'));
   assert.equal(EDITS_VERSION, 1);
 });
 
-test('fill is optional, boolean, and only kept when on', () => {
+test('old filled shapes (fill: true) read as a solid fill in the outline colour', () => {
+  const old = { id: 'e', kind: 'ellipse', x: 0, y: 0, width: 10, height: 10, style: { color: '#0000ff', strokeWidth: 2, fill: true } };
+  const parsed = parseEdits({ version: 1, annotations: [old, { ...old, id: 'r', kind: 'rectangle', style: { color: '#00ff00', strokeWidth: 3 } }] });
+  assert.ok(parsed.ok);
+  assert.deepEqual(parsed.document.annotations[0].style, { color: '#0000ff', strokeWidth: 2, fillColor: '#0000ff', fillOpacity: 1 });
+  assert.deepEqual(parsed.document.annotations[1].style, { color: '#00ff00', strokeWidth: 3 });
+});
+
+test('fill is optional: no fill colour means no fill, and opacity is kept between 0 and 1', () => {
   const plain = { color: '#000000', strokeWidth: 2 };
   assert.deepEqual(sanitizeStyle({ ...plain, fill: false }), plain);
-  assert.deepEqual(sanitizeStyle({ ...plain, fill: 'yes' }), plain);
-  assert.deepEqual(sanitizeStyle({ ...plain, fill: true }), { ...plain, fill: true });
-  // The settings file always has `fill`; false must read as "no fill" even over a filled fallback.
-  assert.deepEqual(sanitizeStyle({ ...plain, fill: false }, { ...DEFAULT_STYLE, fill: true }), plain);
-  const filled = restyleAnnotation(rectangle, { fill: true });
-  assert.equal(filled.style.fill, true);
-  assert.equal(restyleAnnotation(filled, { color: '#00ff00' }).style.fill, true);
-  assert.equal(restyleAnnotation(filled, { fill: false }).style.fill, undefined);
+  assert.deepEqual(sanitizeStyle({ ...plain, fillColor: 'yellow' }), plain);
+  assert.deepEqual(sanitizeStyle({ ...plain, fillColor: '#FFD400', fillOpacity: 7 }), { ...plain, fillColor: '#ffd400', fillOpacity: 1 });
+  assert.deepEqual(sanitizeStyle({ ...plain, fillColor: '#ffd400' }), { ...plain, fillColor: '#ffd400', fillOpacity: 1 });
+  const filled = restyleAnnotation(rectangle, { fillColor: '#ffd400', fillOpacity: 0.3 });
+  assert.equal(filled.style.fillColor, '#ffd400');
+  assert.equal(restyleAnnotation(filled, { color: '#00ff00' }).style.fillOpacity, 0.3);
+  assert.deepEqual(restyleAnnotation(filled, { fillColor: undefined }).style, rectangle.style);
   assert.ok(!sameStyle(filled.style, rectangle.style));
-  assert.ok(supportsFill('rectangle') && supportsFill('ellipse'));
-  assert.ok(!supportsFill('arrow') && !supportsFill('line'));
+  // Arrows and lines cannot be filled; a fill colour given to them is dropped.
+  assert.equal(restyleAnnotation(arrow, { fillColor: '#ffffff' }).style.fillColor, undefined);
+  assert.ok(supportsFill('rectangle') && supportsFill('ellipse') && supportsFill('callout'));
+  assert.ok(!supportsFill('arrow') && !supportsFill('line') && !supportsFill('blur'));
   assert.ok(isBoxKind('ellipse') && !isBoxKind('line'));
+});
+
+test('arrow heads: absent means at the end; invalid values are ignored', () => {
+  const old = { id: 'a', kind: 'arrow', start: { x: 0, y: 0 }, end: { x: 5, y: 5 }, style: { color: '#ff0000', strokeWidth: 4 } };
+  const parsed = parseEdits({ annotations: [old, { ...old, id: 'b', style: { ...old.style, arrowHeads: 'both' } }, { ...old, id: 'c', style: { ...old.style, arrowHeads: 'sideways' } }] });
+  assert.ok(parsed.ok);
+  assert.deepEqual(parsed.document.annotations.map((a) => a.style.arrowHeads), ['end', 'both', 'end']);
+  assert.equal(restyleAnnotation(arrow, { arrowHeads: 'none' }).style.arrowHeads, 'none');
 });
 
 test('blur, pixelate, and highlight round-trip through edits.json version 1', () => {

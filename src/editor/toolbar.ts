@@ -7,7 +7,19 @@ import { showError, ui } from './dom.ts';
 import { commitEdit, deleteSelected, redoEdit, select, undoEdit } from './edits.ts';
 import { canRedo, canUndo } from './history.ts';
 import * as labelTools from './label-tools.ts';
-import { type Style, findAnnotation, replaceAnnotation, restyleAnnotation, sameStyle, sanitizeStyle, setCrop, supportsFill } from './model.ts';
+import {
+  type Annotation,
+  type Style,
+  contrastingTextColor,
+  findAnnotation,
+  isLabelAnnotation,
+  replaceAnnotation,
+  restyleAnnotation,
+  sameStyle,
+  sanitizeStyle,
+  setCrop,
+  styleOf,
+} from './model.ts';
 import { updateCursor } from './pointer.ts';
 import { type Tool, appliedCrop, selectedAnnotation, state } from './state.ts';
 import { actualSize, fitToWindow, refitIfFitting, requestRender, zoomStep } from './view.ts';
@@ -66,19 +78,19 @@ export function updateControls() {
     button.setAttribute('aria-checked', String(button.dataset.tool === state.tool));
     button.disabled = readOnly && button.dataset.tool !== 'select';
   }
-  const style = selectedAnnotation()?.style ?? defaultStyle;
-  ui.colorInput.value = style.color;
-  const width = String(style.strokeWidth);
+  const selected = selectedAnnotation();
+  const shown = selected ? toolbarStyle(selected) : defaultStyle;
+  ui.colorInput.value = shown.color;
+  const width = String(shown.strokeWidth);
   if (![...ui.widthSelect.options].some((option) => option.value === width)) {
     ui.widthSelect.add(new Option(width, width));
   }
   ui.widthSelect.value = width;
   // Only closed shapes can be filled; for others the box shows the default for new shapes.
-  const selected = selectedAnnotation();
-  const canFill = !selected || supportsFill(selected.kind);
-  ui.fillCheckbox.checked = (canFill ? style : defaultStyle).fill === true;
+  const canFill = !selected || selected.kind === 'rectangle' || selected.kind === 'ellipse';
+  ui.fillCheckbox.checked = (canFill ? shown : defaultStyle).fill === true;
   ui.colorInput.disabled = readOnly;
-  ui.widthSelect.disabled = readOnly;
+  ui.widthSelect.disabled = readOnly || (selected !== undefined && isLabelAnnotation(selected));
   ui.fillCheckbox.disabled = readOnly || !canFill;
   labelTools.showFontSize(ui.fontSizeSelect, selected && 'fontSize' in selected ? selected.fontSize : state.defaultFontSize);
   ui.fontSizeSelect.disabled = readOnly;
@@ -99,7 +111,7 @@ function changeStyle(change: Partial<Style>, final: boolean) {
   if (state.readOnly) return;
   const selected = findAnnotation(state.history.present, state.selectedId);
   if (selected) {
-    const restyled = replaceAnnotation(state.history.present, restyleAnnotation(selected, change));
+    const restyled = replaceAnnotation(state.history.present, restyleAnnotation(selected, fromToolbar(selected, change)));
     if (final) commitEdit(restyled);
     else {
       state.draft = restyled;
@@ -113,6 +125,40 @@ function changeStyle(change: Partial<Style>, final: boolean) {
       invoke<Style>('set_editor_style', { style: next }).catch(showError);
     }
   }
+}
+
+/**
+ * The toolbar has one colour, one width and a Fill box, from before the richer style
+ * model (TASK-32). These two functions map them onto an annotation's style: the colour is
+ * a text box's text colour and a callout's or step's bubble colour, as it always was.
+ */
+function toolbarStyle(annotation: Annotation): Style {
+  const style = styleOf(annotation);
+  const shown: Style = { color: style.color, strokeWidth: style.strokeWidth };
+  if (annotation.kind === 'text') shown.color = style.textColor ?? style.color;
+  else if (annotation.kind === 'callout' || annotation.kind === 'step') shown.color = style.fillColor ?? style.color;
+  else if (style.fillColor !== undefined) shown.fill = true;
+  return shown;
+}
+
+function fromToolbar(annotation: Annotation, change: Partial<Style>): Partial<Style> {
+  const style = styleOf(annotation);
+  const result: Partial<Style> = {};
+  if (change.color !== undefined) {
+    const color = change.color;
+    if (annotation.kind === 'text') result.textColor = color;
+    else if (annotation.kind === 'callout' || annotation.kind === 'step') {
+      Object.assign(result, { fillColor: color, textColor: contrastingTextColor(color) });
+    } else {
+      result.color = color;
+      if (style.fillColor !== undefined) result.fillColor = color;
+    }
+  }
+  if (change.strokeWidth !== undefined && !isLabelAnnotation(annotation)) result.strokeWidth = change.strokeWidth;
+  if (change.fill !== undefined && (annotation.kind === 'rectangle' || annotation.kind === 'ellipse')) {
+    Object.assign(result, change.fill ? { fillColor: style.color, fillOpacity: 1 } : { fillColor: undefined });
+  }
+  return result;
 }
 
 /** Applies a font size from the toolbar to new labels (remembered) and the selected label. */

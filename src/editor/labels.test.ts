@@ -12,6 +12,7 @@ import {
   LINE_HEIGHT,
   calloutTail,
   contrastingTextColor,
+  hasTextFrame,
   labelBox,
   layoutText,
   newCallout,
@@ -116,11 +117,37 @@ test('steps are numbered in document order and renumber when one is deleted', ()
 });
 
 test('text, callouts, and steps survive edits.json', () => {
-  const document = { annotations: [text, callout, step('s', 3, 4)] as Annotation[] };
+  const framed = { color: '#1c2024', strokeWidth: 2, fillColor: '#ffc53d', fillOpacity: 0.5, textColor: '#1c2024' };
+  const plain = { color: '#ff0000', strokeWidth: 0, textColor: '#0000ff' };
+  const document = {
+    annotations: [{ ...text, style: plain }, { ...callout, style: framed }, { ...step('s', 3, 4), style: framed }] as Annotation[],
+  };
   const parsed = parseEdits(JSON.parse(JSON.stringify(serializeEdits(document))));
   assert.ok(parsed.ok);
   assert.deepEqual(parsed.document, document);
   assert.equal(parsed.skipped, 0);
+});
+
+test('labels saved before TASK-32 keep their look', () => {
+  // Old labels have only `color` (and an unused width): text was written in it, callouts
+  // and steps filled with it and wrote in black or white, steps had a thin white ring.
+  const parsed = parseEdits({ version: 1, annotations: [text, callout, step('s', 3, 4)] });
+  assert.ok(parsed.ok);
+  const [oldText, oldCallout, oldStep] = parsed.document.annotations;
+  assert.deepEqual(oldText.style, { color: '#ff0000', strokeWidth: 0, textColor: '#ff0000' });
+  assert.deepEqual(oldCallout.style, { color: '#ff0000', strokeWidth: 0, fillColor: '#ff0000', fillOpacity: 1, textColor: '#ffffff' });
+  assert.deepEqual(oldStep.style, { color: '#ffffff', strokeWidth: 1.6, fillColor: '#ff0000', fillOpacity: 1, textColor: '#ffffff' });
+  // An old text box has no frame, so its bounds are just its text.
+  assert.deepEqual(annotationBounds(oldText), labelBox(text));
+});
+
+test('a text box with a fill or outline gets a padded frame that is part of it', () => {
+  const framed: TextAnnotation = { ...text, style: { color: '#000000', strokeWidth: 2, textColor: '#000000' } };
+  assert.ok(hasTextFrame(framed));
+  // Padding is 0.3 × font size (6), plus half the outline width.
+  assert.deepEqual(annotationBounds(framed), { x: 93, y: 93, width: 74, height: 64 });
+  assert.ok(hitTest(framed, { x: 95, y: 95 }, 0));
+  assert.ok(!hitTest({ ...framed, style: { ...framed.style, strokeWidth: 0 } }, { x: 95, y: 95 }, 0));
 });
 
 test('bad or empty labels are skipped when loading; missing font sizes get the default', () => {

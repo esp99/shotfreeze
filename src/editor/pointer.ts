@@ -14,7 +14,7 @@ import {
   resizeAnnotation,
 } from './geometry.ts';
 import * as labelTools from './label-tools.ts';
-import { type Annotation, type Point, addAnnotation, findAnnotation, isBoxKind, newAnnotationId, replaceAnnotation, supportsFill } from './model.ts';
+import { type Annotation, type Point, addAnnotation, findAnnotation, isBoxKind, newAnnotationId, replaceAnnotation, styleFor } from './model.ts';
 import {
   CLICK_TOLERANCE,
   type DrawingTool,
@@ -57,9 +57,8 @@ function canMoveCropAt(point: Point): boolean {
 }
 
 function newAnnotationTemplate(kind: DrawingTool): Annotation {
-  const style = { ...state.defaultStyle };
-  // Lines and arrows cannot be filled, so they do not carry the fill choice.
-  if (!supportsFill(kind)) delete style.fill;
+  // The explicit style for this kind (lines and arrows, for example, carry no fill).
+  const style = styleFor(kind, state.defaultStyle);
   if (isBoxKind(kind)) return { id: newAnnotationId(), kind, x: 0, y: 0, width: 0, height: 0, style };
   return { id: newAnnotationId(), kind, start: { x: 0, y: 0 }, end: { x: 0, y: 0 }, style };
 }

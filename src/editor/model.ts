@@ -24,22 +24,48 @@ export interface Box {
   height: number;
 }
 
+/** Which ends of an arrow carry a head. */
+export type ArrowHeads = 'end' | 'both' | 'none';
+export const ARROW_HEADS: readonly ArrowHeads[] = ['end', 'both', 'none'];
+
+/**
+ * How an annotation looks (TASK-32). Which fields apply depends on the kind:
+ * - `color` and `strokeWidth`: the outline of rectangles, ellipses, text boxes, callouts
+ *   and steps, and the line of arrows and lines. A width of 0 means no outline (closed
+ *   shapes and labels only; lines and arrows are at least 1 pixel wide).
+ * - `fillColor` and `fillOpacity`: the inside of rectangles, ellipses, text boxes,
+ *   callouts and steps. No `fillColor` means no fill.
+ * - `textColor`: the text of text boxes and callouts, and the number of steps.
+ * - `arrowHeads`: arrows only.
+ *
+ * The optional fields keep edits.json at format version 1: files from before TASK-32 have
+ * only `color`, `strokeWidth` and sometimes `fill`, and `styleFor` turns those into the
+ * explicit form with the same look. Annotations in memory always carry the explicit form.
+ */
 export interface Style {
-  /** CSS colour as `#rrggbb`. */
+  /** Outline or line colour, as `#rrggbb`. */
   color: string;
-  /** Stroke width in image pixels. */
+  /** Outline or line width in image pixels; 0 = no outline. */
   strokeWidth: number;
+  /** Fill colour as `#rrggbb`; absent means not filled. */
+  fillColor?: string;
+  /** How opaque the fill is, 0 (invisible) to 1 (solid). Absent means 1. */
+  fillOpacity?: number;
+  /** Text colour of labels. Its absence marks a label saved before TASK-32 (see `styleFor`). */
+  textColor?: string;
+  /** Arrow heads; absent means a head at the end. */
+  arrowHeads?: ArrowHeads;
   /**
-   * Whether a closed shape (rectangle, ellipse) is filled solid with `color`, under its
-   * outline. One colour for both keeps the toolbar simple; a see-through fill is what the
-   * highlight tool is for. Only stored when true, so styles and edits.json files from
-   * before fill existed are unchanged, and kinds that cannot be filled ignore it.
+   * Before TASK-32: a rectangle or ellipse filled solid with `color`. Only read from old
+   * files and older remembered styles; `styleFor` turns it into `fillColor`.
    */
   fill?: boolean;
 }
 
 export const DEFAULT_STYLE: Style = { color: '#e5484d', strokeWidth: 4 };
-export const MIN_STROKE_WIDTH = 1;
+/** Thinnest outline: 0 means none. Lines and arrows use `MIN_LINE_WIDTH` instead. */
+export const MIN_STROKE_WIDTH = 0;
+export const MIN_LINE_WIDTH = 1;
 export const MAX_STROKE_WIDTH = 64;
 
 /**
@@ -136,7 +162,7 @@ export interface EditsFile {
 const REDACTION_KINDS: readonly string[] = ['blur', 'pixelate'];
 const BOX_KINDS: readonly string[] = ['rectangle', 'ellipse', ...REDACTION_KINDS, 'highlight'];
 const SEGMENT_KINDS: readonly string[] = ['arrow', 'line'];
-/** Closed outline shapes, which can be filled (see `Style.fill`). */
+/** Closed outline shapes (labels can be filled too, see `supportsFill`). */
 const FILLABLE_KINDS: readonly string[] = ['rectangle', 'ellipse'];
 /** Box kinds that always cover their whole area, so a click anywhere inside selects them. */
 const FILLED_BOX_KINDS: readonly string[] = [...REDACTION_KINDS, 'highlight'];
@@ -156,13 +182,20 @@ export function isBoxKind(kind: string): kind is BoxKind {
   return BOX_KINDS.includes(kind);
 }
 
+/** Kinds with an inside that can be filled and an outline that can be switched off
+ * (width 0): closed shapes and labels. */
 export function supportsFill(kind: string): boolean {
-  return FILLABLE_KINDS.includes(kind);
+  return FILLABLE_KINDS.includes(kind) || LABEL_KINDS.includes(kind);
+}
+
+/** Labels have a text colour. */
+export function supportsTextColor(kind: string): boolean {
+  return LABEL_KINDS.includes(kind);
 }
 
 /** Whether the annotation is drawn filled: its style asks for it and its kind allows it. */
 export function isFilled(annotation: Annotation): boolean {
-  return annotation.style.fill === true && supportsFill(annotation.kind);
+  return supportsFill(annotation.kind) && styleOf(annotation).fillColor !== undefined;
 }
 
 /** Blur and pixelate: annotations that hide the original pixels under their box. */
@@ -230,17 +263,95 @@ export function clampStrokeWidth(width: number): number {
   return Math.min(MAX_STROKE_WIDTH, Math.max(MIN_STROKE_WIDTH, width));
 }
 
-/** Accepts anything and returns a valid style, falling back to `fallback` field by field. */
+export function clampOpacity(opacity: number): number {
+  if (!Number.isFinite(opacity)) return 1;
+  return Math.min(1, Math.max(0, opacity));
+}
+
+/**
+ * Accepts anything and returns a valid style. `color` and `strokeWidth` fall back to
+ * `fallback`; the optional fields are kept only when present and valid, so a change that
+ * sets one to undefined removes it (for example "no fill"). Kind rules come later, in `styleFor`.
+ */
 export function sanitizeStyle(value: unknown, fallback: Style = DEFAULT_STYLE): Style {
   const record = isRecord(value) ? value : {};
   const style: Style = {
     color: isHexColor(record.color) ? record.color.toLowerCase() : fallback.color,
     strokeWidth: isFiniteNumber(record.strokeWidth) ? clampStrokeWidth(record.strokeWidth) : fallback.strokeWidth,
   };
-  const fill = typeof record.fill === 'boolean' ? record.fill : fallback.fill === true;
-  // Leave the field out rather than writing `fill: false` (see `Style.fill`).
-  if (fill) style.fill = true;
+  if (isHexColor(record.fillColor)) {
+    style.fillColor = record.fillColor.toLowerCase();
+    style.fillOpacity = isFiniteNumber(record.fillOpacity) ? clampOpacity(record.fillOpacity) : 1;
+  }
+  if (isHexColor(record.textColor)) style.textColor = record.textColor.toLowerCase();
+  if (typeof record.arrowHeads === 'string' && (ARROW_HEADS as readonly string[]).includes(record.arrowHeads)) {
+    style.arrowHeads = record.arrowHeads as ArrowHeads;
+  }
+  // The old field is left out rather than written as `fill: false`.
+  if (record.fill === true) style.fill = true;
   return style;
+}
+
+/** Width of the white ring steps had before TASK-32, which grew with the font size. */
+export const legacyStepRingWidth = (fontSize: number) => Math.max(1, fontSize * 0.08);
+
+/**
+ * The explicit style an annotation of `kind` is drawn with. Fields the kind does not use
+ * are dropped, and styles from before TASK-32 are converted so they look the same:
+ * - rectangle and ellipse: `fill: true` becomes a solid fill in the outline colour,
+ * - arrow: no `arrowHeads` means a head at the end,
+ * - labels without `textColor` (only old ones; new labels always have it) used `color`
+ *   for everything: text drew its letters in it, callouts and steps filled their bubble
+ *   with it and wrote in black or white, and steps had a thin white ring.
+ * `fontSize` is the label's font size (for the old step ring).
+ */
+export function styleFor(kind: string, input: Style, fontSize: number = DEFAULT_FONT_SIZE): Style {
+  const { color } = input;
+  if (LABEL_KINDS.includes(kind) && input.textColor === undefined) {
+    if (kind === 'text') return { color, strokeWidth: 0, textColor: color };
+    const textColor = contrastingTextColor(color);
+    if (kind === 'callout') return { color, strokeWidth: 0, fillColor: color, fillOpacity: 1, textColor };
+    return { color: '#ffffff', strokeWidth: legacyStepRingWidth(fontSize), fillColor: color, fillOpacity: 1, textColor };
+  }
+  if (kind === 'arrow' || kind === 'line') {
+    const style: Style = { color, strokeWidth: Math.max(MIN_LINE_WIDTH, input.strokeWidth) };
+    if (kind === 'arrow') style.arrowHeads = input.arrowHeads ?? 'end';
+    return style;
+  }
+  const style: Style = { color, strokeWidth: input.strokeWidth };
+  if (supportsFill(kind)) {
+    if (input.fillColor !== undefined) {
+      style.fillColor = input.fillColor;
+      style.fillOpacity = input.fillOpacity ?? 1;
+    } else if (input.fill === true && FILLABLE_KINDS.includes(kind)) {
+      style.fillColor = color;
+      style.fillOpacity = 1;
+    }
+  }
+  if (input.textColor !== undefined && LABEL_KINDS.includes(kind)) style.textColor = input.textColor;
+  return style;
+}
+
+/** The annotation's explicit style (see `styleFor`). */
+export function styleOf(annotation: Annotation): Style {
+  return styleFor(annotation.kind, annotation.style, 'fontSize' in annotation ? annotation.fontSize : DEFAULT_FONT_SIZE);
+}
+
+/**
+ * Black or white, whichever reads better on `background` (a `#rrggbb` colour): the text
+ * colour of callouts and steps saved before TASK-32, and a good text colour for a new
+ * bubble colour. Based on the colour's WCAG relative luminance (0 black, 1 white).
+ */
+export function contrastingTextColor(background: string): '#000000' | '#ffffff' {
+  const channel = (offset: number) => {
+    const value = parseInt(background.slice(offset, offset + 2), 16) / 255;
+    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  };
+  const luminance = 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+  // The strict WCAG crossover (about 0.18) would put black on mid reds and blues, where
+  // white text is easier to read at a glance in bold; only clearly light colours
+  // (yellow, light green, white, ...) get black.
+  return luminance > 0.4 ? '#000000' : '#ffffff';
 }
 
 /** Makes width and height non-negative by moving the origin, e.g. after dragging up-left. */
@@ -272,7 +383,7 @@ function parseAnnotation(value: unknown): Annotation | null {
     const { x, y, width, height } = value;
     if (![x, y, width, height].every(isFiniteNumber)) return null;
     const box = normalizeBox({ x: x as number, y: y as number, width: width as number, height: height as number });
-    return { id, kind: value.kind as BoxKind, ...box, style };
+    return { id, kind: value.kind as BoxKind, ...box, style: styleFor(value.kind, style) };
   }
   if (LABEL_KINDS.includes(value.kind)) return parseLabel(value, id, style);
   if (SEGMENT_KINDS.includes(value.kind)) {
@@ -282,7 +393,7 @@ function parseAnnotation(value: unknown): Annotation | null {
       kind: value.kind as SegmentKind,
       start: { x: value.start.x, y: value.start.y },
       end: { x: value.end.x, y: value.end.y },
-      style,
+      style: styleFor(value.kind, style),
     };
   }
   return null;
@@ -290,10 +401,11 @@ function parseAnnotation(value: unknown): Annotation | null {
 
 /** Reads a text, callout, or step entry. Text and callouts without visible text are
  * dropped, as the editor never saves those. */
-function parseLabel(value: Record<string, unknown>, id: string, style: Style): LabelAnnotation | null {
+function parseLabel(value: Record<string, unknown>, id: string, savedStyle: Style): LabelAnnotation | null {
   const { x, y } = value;
   if (!isFiniteNumber(x) || !isFiniteNumber(y)) return null;
   const fontSize = isFiniteNumber(value.fontSize) ? clampFontSize(value.fontSize) : DEFAULT_FONT_SIZE;
+  const style = styleFor(value.kind as string, savedStyle, fontSize);
   if (value.kind === 'step') return { id, kind: 'step', x, y, fontSize, style };
   if (typeof value.text !== 'string' || isBlankText(value.text)) return null;
   // Windows line endings (e.g. pasted text) become plain \n.
@@ -373,12 +485,20 @@ export function findAnnotation(document: EditsDocument, id: string | null): Anno
   return id === null ? undefined : document.annotations.find((annotation) => annotation.id === id);
 }
 
-export function restyleAnnotation(annotation: Annotation, style: Partial<Style>): Annotation {
-  return { ...annotation, style: sanitizeStyle({ ...annotation.style, ...style }, annotation.style) };
+/**
+ * The annotation with some style fields changed, in the explicit form (`styleFor`).
+ * Setting an optional field to undefined removes it, e.g. `{ fillColor: undefined }` for no fill.
+ */
+export function restyleAnnotation(annotation: Annotation, change: Partial<Style>): Annotation {
+  const merged = sanitizeStyle({ ...styleOf(annotation), ...change }, annotation.style);
+  const fontSize = 'fontSize' in annotation ? annotation.fontSize : DEFAULT_FONT_SIZE;
+  return { ...annotation, style: styleFor(annotation.kind, merged, fontSize) } as Annotation;
 }
 
+const STYLE_FIELDS = ['color', 'strokeWidth', 'fillColor', 'fillOpacity', 'textColor', 'arrowHeads', 'fill'] as const;
+
 export function sameStyle(a: Style, b: Style): boolean {
-  return a.color === b.color && a.strokeWidth === b.strokeWidth && (a.fill === true) === (b.fill === true);
+  return STYLE_FIELDS.every((field) => a[field] === b[field]);
 }
 
 /** The document with a new crop, or with no crop when `crop` is undefined. The annotations

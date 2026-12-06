@@ -24,6 +24,6 @@
 
 ## Where data lives
 
-- Captures: `%LOCALAPPDATA%\local.snapshotmanager.desktop\library\<capture id>\`, with `original.png` (lossless and never modified), `metadata.json` (time, size, source), `thumbnail.png` (rebuilt from the original if missing), and `edits.json` (annotations and an optional `crop` rectangle: `version` 1, coordinates in the original's pixels; written by the editor).
+- Captures: `%LOCALAPPDATA%\local.snapshotmanager.desktop\library\<capture id>\`, with `original.png` (lossless and never modified), `metadata.json` (time, size, source), `thumbnail.png` (rebuilt from the original if missing), and `edits.json` (annotations and an optional `crop` rectangle: `version` 1, coordinates in the original's pixels; written by the editor). Each annotation's `style` has `color` and `strokeWidth` (the outline; 0 = none) and, where they apply, `fillColor` with `fillOpacity` (0 to 1), `textColor`, and `arrowHeads` (`end`, `both`, `none`). Files from older versions, without these fields, open with the same look.
 - To run against a different library folder, for example a test library under `.operator\`, set `SNAPSHOT_MANAGER_LIBRARY` to that folder before starting the app.
 - Settings: `%APPDATA%\local.snapshotmanager.desktop\settings.json` (capture hotkey, the after-capture action, and the editor's last colour and width). `SNAPSHOT_MANAGER_LIBRARY` does not move it.
