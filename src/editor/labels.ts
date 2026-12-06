@@ -8,15 +8,16 @@
 // estimate based on the number of characters is used instead.
 
 import { distanceToSegment } from './geometry.ts';
-import type {
-  Annotation,
-  Box,
-  CalloutAnnotation,
-  LabelAnnotation,
-  Point,
-  StepAnnotation,
-  TextAnnotation,
-  TextualAnnotation,
+import {
+  type Annotation,
+  type Box,
+  type CalloutAnnotation,
+  type LabelAnnotation,
+  type Point,
+  type StepAnnotation,
+  type TextAnnotation,
+  type TextualAnnotation,
+  styleOf,
 } from './model.ts';
 
 /** Font for text and callouts, as a CSS font family list. */
@@ -147,9 +148,32 @@ export function calloutTail(annotation: CalloutAnnotation): [Point, Point, Point
   ];
 }
 
-/** Smallest box containing the whole label, including a callout's tail. */
+/** Space between a framed text box's text and its frame. */
+export const textFramePadding = (fontSize: number) => fontSize * 0.3;
+
+/** Whether a text box is drawn with a frame: a fill, an outline, or both (TASK-32).
+ * Text boxes from before TASK-32 have neither and show just their letters. */
+export function hasTextFrame(annotation: TextAnnotation): boolean {
+  const style = styleOf(annotation);
+  return style.fillColor !== undefined || style.strokeWidth > 0;
+}
+
+/** The frame of a text box: its text's box with some padding around it. */
+export function textFrame(annotation: TextAnnotation): Box {
+  const box = labelBox(annotation);
+  const padding = textFramePadding(annotation.fontSize);
+  return { x: box.x - padding, y: box.y - padding, width: box.width + padding * 2, height: box.height + padding * 2 };
+}
+
+/** Smallest box containing the whole label, including a callout's tail and a text box's frame. */
 export function labelBounds(annotation: LabelAnnotation): Box {
   const box = labelBox(annotation);
+  if (annotation.kind === 'text') {
+    if (!hasTextFrame(annotation)) return box;
+    const frame = textFrame(annotation);
+    const half = styleOf(annotation).strokeWidth / 2;
+    return { x: frame.x - half, y: frame.y - half, width: frame.width + half * 2, height: frame.height + half * 2 };
+  }
   if (annotation.kind !== 'callout') return box;
   const left = Math.min(box.x, annotation.tail.x);
   const top = Math.min(box.y, annotation.tail.y);
@@ -187,8 +211,8 @@ export function hitTestLabel(annotation: LabelAnnotation, point: Point, toleranc
   if (annotation.kind === 'step') {
     return Math.hypot(point.x - annotation.x, point.y - annotation.y) <= stepRadius(annotation.fontSize) + tolerance;
   }
+  if (annotation.kind === 'text') return insideBox(point, labelBounds(annotation), tolerance);
   if (insideBox(point, labelBox(annotation), tolerance)) return true;
-  if (annotation.kind === 'text') return false;
   const triangle = calloutTail(annotation);
   if (insideTriangle(point, triangle)) return true;
   return distanceToSegment(point, triangle[0], triangle[1]) <= tolerance || distanceToSegment(point, triangle[1], triangle[2]) <= tolerance;
@@ -257,22 +281,5 @@ export function stepNumbers(annotations: readonly Annotation[]): Map<string, num
   }
   return numbers;
 }
-
-// ---- Colours ----
-
-/**
- * Black or white, whichever reads better on `background` (a `#rrggbb` colour). Used for
- * the text in callouts and the numbers in steps, which sit on the annotation's colour.
- * Based on the colour's WCAG relative luminance (0 for black, 1 for white).
- */
-export function contrastingTextColor(background: string): '#000000' | '#ffffff' {
-  const channel = (offset: number) => {
-    const value = parseInt(background.slice(offset, offset + 2), 16) / 255;
-    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-  };
-  const luminance = 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
-  // The strict WCAG crossover (about 0.18) would put black on mid reds and blues, where
-  // white text is easier to read at a glance in bold; only clearly light colours
-  // (yellow, light green, white, ...) get black.
-  return luminance > 0.4 ? '#000000' : '#ffffff';
-}
+// Black or white for text on a colour; it lives in model.ts, which needs it for old styles.
+export { contrastingTextColor } from './model.ts';

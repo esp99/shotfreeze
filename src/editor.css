@@ -1,8 +1,14 @@
+/* Editor window: a top bar, a tool rail on the left, the canvas, the inspector panel on
+   the right (TASK-33, after prototype A in prototypes/editor-look/), and a status bar. */
 :root {
   font-family: "Segoe UI", system-ui, sans-serif;
-  font-size: 14px;
-  color: #1f2328;
-  background: #e9ecef;
+  font-size: 13px;
+  color: #1c2024;
+  background: #e8eaee;
+}
+
+* {
+  box-sizing: border-box;
 }
 
 body {
@@ -13,86 +19,39 @@ body {
   overflow: hidden;
 }
 
-#toolbar,
-#infobar {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 6px 12px;
-  background: #fff;
-  border-bottom: 1px solid #d8dde3;
-  flex-wrap: wrap;
-}
-
-#infobar {
-  padding: 4px 12px;
-  font-size: 12px;
-}
-
-.group {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
 button {
   font: inherit;
-  padding: 3px 10px;
-  border: 1px solid #c9d1d9;
-  border-radius: 5px;
-  background: #f6f8fa;
   color: inherit;
   cursor: pointer;
 }
 
-button:hover:not(:disabled) {
-  background: #eaeef2;
-}
-
 button:disabled {
-  opacity: 0.45;
+  opacity: 0.4;
   cursor: default;
-}
-
-button.tool[aria-checked="true"] {
-  background: #0969da;
-  border-color: #0969da;
-  color: #fff;
-}
-
-input[type="color"] {
-  width: 32px;
-  height: 26px;
-  padding: 0 2px;
-  border: 1px solid #c9d1d9;
-  border-radius: 5px;
-  background: #fff;
-  cursor: pointer;
 }
 
 select {
   font: inherit;
 }
 
-#zoom-level {
-  min-width: 48px;
-  text-align: center;
+.icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
-#capture-title {
-  font-weight: 600;
+.hint {
+  color: #60646c;
+  font-size: 12px;
 }
 
 .spacer {
   flex: 1;
-}
-
-.hint {
-  color: #59636e;
-}
-
-#save-status.failed {
-  color: #b42318;
 }
 
 .error {
@@ -100,11 +59,400 @@ select {
   margin: 8px 14px;
 }
 
+/* ---- Top bar and status bar ---- */
+
+#topbar,
+#statusbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  background: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+#topbar {
+  height: 44px;
+  border-bottom: 1px solid #d9dce1;
+}
+
+#statusbar {
+  height: 30px;
+  border-top: 1px solid #d9dce1;
+  font-size: 12px;
+  color: #60646c;
+  gap: 10px;
+}
+
+#capture-title {
+  font-weight: 600;
+  margin-right: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#save-status {
+  margin-right: 6px;
+}
+
+#save-status.failed {
+  color: #b42318;
+}
+
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  background: none;
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+
+.icon-button:hover:not(:disabled) {
+  background: #f0f1f3;
+}
+
+.icon-button.bordered {
+  border-color: #d9dce1;
+}
+
+.icon-button.primary {
+  background: #0969da;
+  color: #fff;
+}
+
+.icon-button.primary:hover:not(:disabled) {
+  background: #0858b8;
+}
+
+#toggle-inspector[aria-pressed="true"] {
+  color: #0969da;
+}
+
+#statusbar .icon-button {
+  padding: 1px 7px;
+}
+
+#zoom-level {
+  min-width: 40px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+#crop-hint {
+  color: #0969da;
+}
+
+/* ---- Rail, canvas, inspector ---- */
+
+#workspace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+#rail {
+  flex: none;
+  width: 68px;
+  background: #fff;
+  border-right: 1px solid #d9dce1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 6px 0;
+  gap: 1px;
+  overflow-y: auto;
+}
+
+#rail .tool {
+  width: 58px;
+  border: none;
+  background: none;
+  border-radius: 8px;
+  padding: 5px 0 3px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  font-size: 10.5px;
+  color: #3a3f46;
+}
+
+#rail .tool:hover:not(:disabled) {
+  background: #f0f1f3;
+}
+
+#rail .tool[aria-checked="true"] {
+  background: #e6f0fc;
+  color: #0969da;
+}
+
+#rail hr {
+  width: 36px;
+  border: none;
+  border-top: 1px solid #e3e5e8;
+  margin: 3px 0;
+}
+
 #stage {
   flex: 1;
+  min-width: 0;
   position: relative;
   overflow: hidden;
   background: #d0d5db;
+}
+
+#inspector {
+  flex: none;
+  width: 264px;
+  background: #fff;
+  border-left: 1px solid #d9dce1;
+  overflow-y: auto;
+  padding: 12px 14px;
+}
+
+body.inspector-hidden #inspector {
+  display: none;
+}
+
+#inspector h2 {
+  font-size: 14px;
+  margin: 0 0 2px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#inspector-hint {
+  margin: 0 0 4px;
+}
+
+#inspector fieldset {
+  border: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+#inspector section {
+  border-top: 1px solid #eceef1;
+  padding: 12px 0;
+}
+
+#inspector section[hidden] {
+  display: none;
+}
+
+#inspector h3 {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #60646c;
+  margin: 0 0 8px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+#inspector .row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+#inspector .row[hidden] {
+  display: none;
+}
+
+#inspector .row label {
+  min-width: 52px;
+  color: #3a3f46;
+}
+
+#inspector .row input[type="range"] {
+  flex: 1;
+  min-width: 0;
+}
+
+#inspector .row output {
+  width: 44px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+#fill-body.off {
+  opacity: 0.4;
+}
+
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+
+.swatch {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 0, 0, 0.25);
+  padding: 0;
+}
+
+.swatch[hidden] {
+  display: none;
+}
+
+.swatch.current {
+  outline: 2px solid #0969da;
+  outline-offset: 2px;
+}
+
+.swatch.none {
+  background: linear-gradient(135deg, #fff 45%, #e5484d 45%, #e5484d 55%, #fff 55%);
+}
+
+.swatches input[type="color"] {
+  width: 26px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+
+.switch {
+  position: relative;
+  width: 34px;
+  height: 18px;
+  appearance: none;
+  background: #c9ced4;
+  border-radius: 9px;
+  cursor: pointer;
+  margin: 0;
+}
+
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  background: #fff;
+  border-radius: 50%;
+  transition: left 0.12s;
+}
+
+.switch:checked {
+  background: #0969da;
+}
+
+.switch:checked::after {
+  left: 18px;
+}
+
+.segmented {
+  display: inline-flex;
+  border: 1px solid #d9dce1;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.segmented button {
+  border: none;
+  background: #fff;
+  padding: 4px 12px;
+  border-left: 1px solid #d9dce1;
+}
+
+.segmented button:first-child {
+  border-left: none;
+}
+
+.segmented button[aria-pressed="true"] {
+  background: #e6f0fc;
+  color: #0969da;
+}
+
+/* Quick styles: previews of looks, three to a row. Saved ones have a remove button. */
+.quick-styles {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.quick-style {
+  position: relative;
+}
+
+.quick-style .apply {
+  display: block;
+  width: 100%;
+  border: 1px solid #d9dce1;
+  background: #fff;
+  border-radius: 6px;
+  padding: 3px;
+}
+
+.quick-style .apply:hover:not(:disabled) {
+  border-color: #0969da;
+}
+
+.quick-style canvas {
+  display: block;
+  width: 64px;
+  height: 40px;
+  margin: 0 auto;
+  border-radius: 4px;
+}
+
+.quick-style .remove {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid #d9dce1;
+  border-radius: 50%;
+  background: #fff;
+  font-size: 12px;
+  line-height: 1;
+  color: #60646c;
+  opacity: 0;
+}
+
+.quick-style:hover .remove,
+.quick-style .remove:focus-visible {
+  opacity: 1;
+}
+
+.link {
+  border: none;
+  background: none;
+  color: #0969da;
+  padding: 0;
+  font-size: 12px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+#reset-crop {
+  border: 1px solid #d9dce1;
+  background: #fff;
+  border-radius: 6px;
+  padding: 4px 10px;
+}
+
+/* Narrow windows: drop the long hint first. */
+@media (max-width: 900px) {
+  .narrow-hide {
+    display: none;
+  }
 }
 
 /* The canvas fills the stage; its pixel size is set from script to match the display. */

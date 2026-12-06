@@ -6,7 +6,8 @@ import { type CaptureMetadata, describeSource } from '../captures';
 import { showError, ui } from './dom.ts';
 import { commitEdit, saver } from './edits.ts';
 import { createHistory } from './history.ts';
-import { DEFAULT_STYLE, type Style, parseEdits, sanitizeStyle } from './model.ts';
+import { parseEdits, sanitizeStyle, styleFor } from './model.ts';
+import { sanitizeQuickStyles } from './quick-styles.ts';
 import { state } from './state.ts';
 import { finishTextEdit } from './text-editing.ts';
 import { applyCrop, updateControls } from './toolbar.ts';
@@ -57,18 +58,35 @@ export function installQuitHandler() {
   });
 }
 
+/** What `get_editor_styles` returns (settings.json); each part may be missing. */
+interface SavedStyles {
+  editorStyle?: unknown;
+  toolStyles?: Record<string, unknown>;
+  quickStyles?: unknown;
+}
+
+/** Sets the tools' styles and the quick styles from settings.json, repairing anything odd. */
+function loadStyles(saved: SavedStyles) {
+  state.defaultStyle = sanitizeStyle(saved.editorStyle);
+  state.toolStyles = {};
+  for (const [kind, style] of Object.entries(saved.toolStyles ?? {})) {
+    state.toolStyles[kind] = styleFor(kind, sanitizeStyle(style, state.defaultStyle));
+  }
+  state.quickStyles = sanitizeQuickStyles(saved.quickStyles);
+}
+
 /** Loads the capture's metadata, edits, and original image, then shows it fitted. */
 export async function openCapture(id: string) {
   state.captureId = id;
-  const [capture, rawEdits, protocolUrl, savedStyle] = await Promise.all([
+  const [capture, rawEdits, protocolUrl, savedStyles] = await Promise.all([
     invoke<CaptureMetadata>('get_capture', { id }),
     invoke<unknown>('load_edits', { id }),
     invoke<string>('snapshot_protocol_url'),
-    invoke<Style>('get_editor_style').catch(() => DEFAULT_STYLE),
+    invoke<SavedStyles>('get_editor_styles').catch((): SavedStyles => ({})),
   ]);
   ui.title.textContent = new Date(capture.capturedAt).toLocaleString();
   ui.details.textContent = `${capture.width} × ${capture.height} · ${describeSource(capture.source)}`;
-  state.defaultStyle = sanitizeStyle(savedStyle);
+  loadStyles(savedStyles);
 
   const parsed = parseEdits(rawEdits);
   if (parsed.ok) {

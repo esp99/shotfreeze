@@ -1,7 +1,7 @@
 // The editor page's elements (editor.html), looked up once, and the status messages.
 import type { SaveState } from './autosave.ts';
 
-const element = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
+const element = <T extends Element>(selector: string) => document.querySelector<T>(selector)!;
 
 const canvas = element<HTMLCanvasElement>('#canvas');
 
@@ -13,10 +13,38 @@ export const ui = {
   canvas,
   context: canvas.getContext('2d')!,
   toolButtons: [...document.querySelectorAll<HTMLButtonElement>('button.tool')],
-  colorInput: element<HTMLInputElement>('#style-color'),
-  widthSelect: element<HTMLSelectElement>('#style-width'),
-  fillCheckbox: element<HTMLInputElement>('#style-fill'),
-  deleteButton: element<HTMLButtonElement>('#delete'),
+  /** The inspector panel (inspector.ts). */
+  inspector: {
+    toggleButton: element<HTMLButtonElement>('#toggle-inspector'),
+    icon: element<SVGUseElement>('#inspector-icon'),
+    title: element<HTMLSpanElement>('#inspector-title'),
+    hint: element<HTMLParagraphElement>('#inspector-hint'),
+    fields: element<HTMLFieldSetElement>('#inspector-fields'),
+    quickSection: element<HTMLElement>('#section-quick'),
+    quickStyles: element<HTMLDivElement>('#quick-styles'),
+    saveQuickStyleButton: element<HTMLButtonElement>('#save-quick-style'),
+    textSection: element<HTMLElement>('#section-text'),
+    textSwatches: element<HTMLDivElement>('#text-swatches'),
+    outlineSection: element<HTMLElement>('#section-outline'),
+    outlineTitle: element<HTMLHeadingElement>('#outline-title'),
+    outlineSwatches: element<HTMLDivElement>('#outline-swatches'),
+    outlineNone: element<HTMLButtonElement>('#outline-none'),
+    widthRow: element<HTMLDivElement>('#width-row'),
+    widthInput: element<HTMLInputElement>('#style-width'),
+    widthOutput: element<HTMLOutputElement>('#style-width-value'),
+    fillSection: element<HTMLElement>('#section-fill'),
+    fillSwitch: element<HTMLInputElement>('#style-fill'),
+    fillBody: element<HTMLDivElement>('#fill-body'),
+    fillSwatches: element<HTMLDivElement>('#fill-swatches'),
+    opacityInput: element<HTMLInputElement>('#style-opacity'),
+    opacityOutput: element<HTMLOutputElement>('#style-opacity-value'),
+    headsSection: element<HTMLElement>('#section-heads'),
+    headButtons: [...document.querySelectorAll<HTMLButtonElement>('#section-heads button')],
+    redactionSection: element<HTMLElement>('#section-redaction'),
+    cropSection: element<HTMLElement>('#section-crop'),
+    arrangeSection: element<HTMLElement>('#section-arrange'),
+    deleteButton: element<HTMLButtonElement>('#delete'),
+  },
   resetCropButton: element<HTMLButtonElement>('#reset-crop'),
   cropHint: element<HTMLSpanElement>('#crop-hint'),
   undoButton: element<HTMLButtonElement>('#undo'),

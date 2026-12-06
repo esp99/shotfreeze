@@ -6,94 +6,150 @@
     <link rel="stylesheet" href="/src/editor.css" />
   </head>
   <body>
-    <header id="toolbar">
-      <div class="group" role="radiogroup" aria-label="Tool">
-        <button type="button" class="tool" data-tool="select" title="Select, move, and resize (V)">Select</button>
-        <button type="button" class="tool" data-tool="rectangle" title="Rectangle; hold Shift for a square (R)">Rectangle</button>
-        <button type="button" class="tool" data-tool="ellipse" title="Ellipse; hold Shift for a circle (E)">Ellipse</button>
-        <button type="button" class="tool" data-tool="arrow" title="Arrow; hold Shift for 45° steps (A)">Arrow</button>
-        <button type="button" class="tool" data-tool="line" title="Line; hold Shift for 45° steps (L)">Line</button>
-        <button type="button" class="tool" data-tool="highlight" title="Highlight an area with a see-through colour (H)">Highlight</button>
-        <button type="button" class="tool" data-tool="blur" title="Blur an area to hide it (B)">Blur</button>
-        <button type="button" class="tool" data-tool="pixelate" title="Pixelate an area to hide it (P)">Pixelate</button>
-        <button type="button" class="tool" data-tool="text" title="Text: click to type, click a text to edit it (T)">Text</button>
-        <button type="button" class="tool" data-tool="callout" title="Callout: drag from what to point at to where the bubble goes (K)">Callout</button>
-        <button type="button" class="tool" data-tool="step" title="Numbered step: click to add the next number (N)">Step</button>
-      </div>
-      <div class="group">
-        <button type="button" class="tool" data-tool="crop" title="Crop: drag the handles or draw a new area; Enter applies, Esc cancels (C)">Crop</button>
-        <button type="button" id="reset-crop" title="Remove the crop and show the whole image again">Reset crop</button>
-      </div>
-      <div class="group">
-        <label title="Colour"><input id="style-color" type="color" /></label>
-        <label class="hint" title="Stroke width in image pixels">
-          Width
-          <select id="style-width">
-            <option value="1">1</option>
-            <option value="2">2</option>
-            <option value="3">3</option>
-            <option value="4">4</option>
-            <option value="6">6</option>
-            <option value="8">8</option>
-            <option value="12">12</option>
-            <option value="16">16</option>
-            <option value="24">24</option>
-          </select>
-        </label>
-        <label class="hint" title="Fill rectangles and ellipses with the colour">
-          <input id="style-fill" type="checkbox" />
-          Fill
-        </label>
-        <label class="hint" title="Font size of text, callouts, and steps, in image pixels">
-          Size
-          <select id="font-size">
-            <option value="12">12</option>
-            <option value="14">14</option>
-            <option value="16">16</option>
-            <option value="18">18</option>
-            <option value="20">20</option>
-            <option value="24">24</option>
-            <option value="28">28</option>
-            <option value="32">32</option>
-            <option value="40">40</option>
-            <option value="48">48</option>
-            <option value="64">64</option>
-            <option value="80">80</option>
-            <option value="96">96</option>
-          </select>
-        </label>
-        <button type="button" id="delete" title="Delete the selected annotation (Delete)">Delete</button>
-      </div>
-      <div class="group">
-        <button type="button" id="undo" title="Undo (Ctrl+Z)">Undo</button>
-        <button type="button" id="redo" title="Redo (Ctrl+Y)">Redo</button>
-      </div>
-      <div class="group">
-        <button type="button" id="zoom-out" title="Zoom out (Ctrl+-)">−</button>
-        <span id="zoom-level" class="hint">100%</span>
-        <button type="button" id="zoom-in" title="Zoom in (Ctrl+=)">+</button>
-        <button type="button" id="zoom-fit" title="Fit to window (Ctrl+0)">Fit</button>
-        <button type="button" id="zoom-actual" title="Actual size, one image pixel per screen pixel (Ctrl+1)">100%</button>
-      </div>
-      <div class="group">
-        <button type="button" id="copy-image" title="Copy the edited image to the clipboard (Ctrl+C)">Copy</button>
-        <button type="button" id="export-png" title="Save the edited image as a PNG file (Ctrl+S)">Export…</button>
-      </div>
+    <!-- Line icons (24×24, stroke only), drawn for this app. Used with <svg><use href="#icon-…"/></svg>. -->
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol id="icon-select" viewBox="0 0 24 24"><path d="M5 3l14 8-6 1.5L10 19z" /></symbol>
+      <symbol id="icon-rectangle" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="1.5" /></symbol>
+      <symbol id="icon-ellipse" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="8.5" ry="6" /></symbol>
+      <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M5 19L19 5M10 5h9v9" /></symbol>
+      <symbol id="icon-line" viewBox="0 0 24 24"><path d="M5 19L19 5" /></symbol>
+      <symbol id="icon-highlight" viewBox="0 0 24 24"><path d="M4 15h16v4H4z" fill="currentColor" opacity=".35" /><path d="M9 13l6-8 3 2-6 8z" /></symbol>
+      <symbol id="icon-blur" viewBox="0 0 24 24"><circle cx="8" cy="8" r="2.5" /><circle cx="16" cy="8" r="2.5" opacity=".6" /><circle cx="8" cy="16" r="2.5" opacity=".6" /><circle cx="16" cy="16" r="2.5" opacity=".3" /></symbol>
+      <symbol id="icon-pixelate" viewBox="0 0 24 24"><path d="M4 4h5v5H4zM15 4h5v5h-5zM9.5 9.5h5v5h-5zM4 15h5v5H4zM15 15h5v5h-5z" /></symbol>
+      <symbol id="icon-text" viewBox="0 0 24 24"><path d="M5 6V4h14v2M12 4v16M9 20h6" /></symbol>
+      <symbol id="icon-callout" viewBox="0 0 24 24"><path d="M4 5h16v10H11l-5 4v-4H4z" /></symbol>
+      <symbol id="icon-step" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /><path d="M11 9l2-1v8" /></symbol>
+      <symbol id="icon-crop" viewBox="0 0 24 24"><path d="M7 3v14h14M3 7h14v14" /></symbol>
+      <symbol id="icon-undo" viewBox="0 0 24 24"><path d="M9 7L4 12l5 5M4 12h11a5 5 0 010 10h-2" /></symbol>
+      <symbol id="icon-redo" viewBox="0 0 24 24"><path d="M15 7l5 5-5 5M20 12H9a5 5 0 000 10h2" /></symbol>
+      <symbol id="icon-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V5a1 1 0 00-1-1H5a1 1 0 00-1 1v10a1 1 0 001 1h3" /></symbol>
+      <symbol id="icon-export" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></symbol>
+      <symbol id="icon-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13" /></symbol>
+      <symbol id="icon-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M15 4v16" /></symbol>
+    </svg>
+
+    <header id="topbar">
+      <span id="capture-title"></span>
+      <button type="button" id="undo" class="icon-button" title="Undo (Ctrl+Z)" aria-label="Undo"><svg class="icon"><use href="#icon-undo" /></svg></button>
+      <button type="button" id="redo" class="icon-button" title="Redo (Ctrl+Y)" aria-label="Redo"><svg class="icon"><use href="#icon-redo" /></svg></button>
       <span class="spacer"></span>
       <span id="save-status" class="hint"></span>
+      <button type="button" id="copy-image" class="icon-button" title="Copy the edited image to the clipboard (Ctrl+C)"><svg class="icon"><use href="#icon-copy" /></svg>Copy</button>
+      <button type="button" id="export-png" class="icon-button primary" title="Save the edited image as a PNG file (Ctrl+S)"><svg class="icon"><use href="#icon-export" /></svg>Export…</button>
+      <button type="button" id="toggle-inspector" class="icon-button" aria-label="Style panel" aria-pressed="true"><svg class="icon"><use href="#icon-panel" /></svg></button>
     </header>
-    <div id="infobar">
-      <span id="capture-title"></span>
-      <span id="capture-details" class="hint"></span>
-      <span class="spacer"></span>
-      <span id="crop-hint" class="hint" hidden>Drag the handles, move the area, or draw a new one · Enter or double-click applies · Esc cancels</span>
-      <span class="hint">Scroll to pan · Ctrl+scroll to zoom · Space+drag or middle-drag to pan</span>
-    </div>
     <p id="editor-error" class="error" hidden></p>
-    <div id="stage">
-      <canvas id="canvas"></canvas>
-      <textarea id="text-field" hidden spellcheck="false" autocomplete="off" wrap="off" aria-label="Text"></textarea>
+
+    <div id="workspace">
+      <nav id="rail" role="radiogroup" aria-label="Tools">
+        <button type="button" class="tool" data-tool="select" title="Select (V): select, move, and resize"><svg class="icon"><use href="#icon-select" /></svg><span>Select</span></button>
+        <hr />
+        <button type="button" class="tool" data-tool="rectangle" title="Rectangle (R); hold Shift for a square"><svg class="icon"><use href="#icon-rectangle" /></svg><span>Rectangle</span></button>
+        <button type="button" class="tool" data-tool="ellipse" title="Ellipse (E); hold Shift for a circle"><svg class="icon"><use href="#icon-ellipse" /></svg><span>Ellipse</span></button>
+        <button type="button" class="tool" data-tool="arrow" title="Arrow (A); hold Shift for 45° steps"><svg class="icon"><use href="#icon-arrow" /></svg><span>Arrow</span></button>
+        <button type="button" class="tool" data-tool="line" title="Line (L); hold Shift for 45° steps"><svg class="icon"><use href="#icon-line" /></svg><span>Line</span></button>
+        <button type="button" class="tool" data-tool="text" title="Text (T): click to type, click a text to edit it"><svg class="icon"><use href="#icon-text" /></svg><span>Text</span></button>
+        <button type="button" class="tool" data-tool="callout" title="Callout (K): drag from what to point at to where the bubble goes"><svg class="icon"><use href="#icon-callout" /></svg><span>Callout</span></button>
+        <button type="button" class="tool" data-tool="step" title="Step (N): click to add the next number"><svg class="icon"><use href="#icon-step" /></svg><span>Step</span></button>
+        <hr />
+        <button type="button" class="tool" data-tool="highlight" title="Highlight (H): mark an area with a see-through colour"><svg class="icon"><use href="#icon-highlight" /></svg><span>Highlight</span></button>
+        <button type="button" class="tool" data-tool="blur" title="Blur (B): blur an area to hide it"><svg class="icon"><use href="#icon-blur" /></svg><span>Blur</span></button>
+        <button type="button" class="tool" data-tool="pixelate" title="Pixelate (P): pixelate an area to hide it"><svg class="icon"><use href="#icon-pixelate" /></svg><span>Pixelate</span></button>
+        <hr />
+        <button type="button" class="tool" data-tool="crop" title="Crop (C): drag the handles or draw a new area; Enter applies, Esc cancels"><svg class="icon"><use href="#icon-crop" /></svg><span>Crop</span></button>
+      </nav>
+
+      <div id="stage">
+        <canvas id="canvas"></canvas>
+        <textarea id="text-field" hidden spellcheck="false" autocomplete="off" wrap="off" aria-label="Text"></textarea>
+      </div>
+
+      <aside id="inspector" aria-label="Style">
+        <h2><svg class="icon"><use id="inspector-icon" href="#icon-select" /></svg><span id="inspector-title"></span></h2>
+        <p id="inspector-hint" class="hint"></p>
+        <fieldset id="inspector-fields">
+          <section id="section-quick">
+            <h3>Quick styles <button type="button" id="save-quick-style" class="link" title="Save the current look as a quick style">+ Save current</button></h3>
+            <div id="quick-styles" class="quick-styles"></div>
+          </section>
+          <section id="section-text">
+            <h3>Text</h3>
+            <div class="swatches" id="text-swatches"></div>
+            <div class="row">
+              <label for="font-size" title="Font size in image pixels">Size</label>
+              <select id="font-size">
+                <option value="12">12</option>
+                <option value="14">14</option>
+                <option value="16">16</option>
+                <option value="18">18</option>
+                <option value="20">20</option>
+                <option value="24">24</option>
+                <option value="28">28</option>
+                <option value="32">32</option>
+                <option value="40">40</option>
+                <option value="48">48</option>
+                <option value="64">64</option>
+                <option value="80">80</option>
+                <option value="96">96</option>
+              </select>
+              <span class="hint">px</span>
+            </div>
+          </section>
+          <section id="section-outline">
+            <h3 id="outline-title">Outline</h3>
+            <div class="swatches" id="outline-swatches">
+              <button type="button" class="swatch none" id="outline-none" title="No outline"></button>
+            </div>
+            <div class="row" id="width-row">
+              <label for="style-width" title="Width in image pixels">Width</label>
+              <input type="range" id="style-width" min="0" max="32" step="1" />
+              <output id="style-width-value" for="style-width"></output>
+            </div>
+          </section>
+          <section id="section-fill">
+            <h3>Fill <input type="checkbox" class="switch" id="style-fill" title="Fill on or off" /></h3>
+            <div id="fill-body">
+              <div class="swatches" id="fill-swatches"></div>
+              <div class="row">
+                <label for="style-opacity" title="How solid the fill is">Opacity</label>
+                <input type="range" id="style-opacity" min="0" max="100" step="5" />
+                <output id="style-opacity-value" for="style-opacity"></output>
+              </div>
+            </div>
+          </section>
+          <section id="section-heads">
+            <h3>Arrow heads</h3>
+            <div class="segmented" role="group" aria-label="Arrow heads">
+              <button type="button" data-heads="end">End</button>
+              <button type="button" data-heads="both">Both</button>
+              <button type="button" data-heads="none">None</button>
+            </div>
+          </section>
+          <section id="section-redaction">
+            <p class="hint">Hides what is under it, computed from the original. The strength is fixed.</p>
+          </section>
+          <section id="section-crop">
+            <button type="button" id="reset-crop" title="Remove the crop and show the whole image again">Reset crop</button>
+          </section>
+          <section id="section-arrange">
+            <h3>Arrange</h3>
+            <button type="button" id="delete" class="icon-button bordered" title="Delete the selected annotation (Delete)"><svg class="icon"><use href="#icon-trash" /></svg>Delete</button>
+          </section>
+        </fieldset>
+      </aside>
     </div>
+
+    <footer id="statusbar">
+      <span id="capture-details"></span>
+      <span id="crop-hint" hidden>Crop: Enter or double-click applies · Esc cancels</span>
+      <span class="spacer"></span>
+      <span class="narrow-hide">Scroll to pan · Ctrl+scroll to zoom · Space+drag or middle-drag to pan</span>
+      <button type="button" id="zoom-out" class="icon-button" title="Zoom out (Ctrl+-)">−</button>
+      <span id="zoom-level">100%</span>
+      <button type="button" id="zoom-in" class="icon-button" title="Zoom in (Ctrl+=)">+</button>
+      <button type="button" id="zoom-fit" class="icon-button" title="Fit to window (Ctrl+0)">Fit</button>
+      <button type="button" id="zoom-actual" class="icon-button" title="Actual size, one image pixel per screen pixel (Ctrl+1)">100%</button>
+    </footer>
     <script type="module" src="/src/editor.ts"></script>
   </body>
 </html>

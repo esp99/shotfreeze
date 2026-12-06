@@ -14,7 +14,6 @@ import { hitTest } from './geometry.ts';
 import {
   LABEL_FONT_FAMILY,
   LABEL_FONT_WEIGHT,
-  contrastingTextColor,
   labelBox,
   layoutText,
   newCallout,
@@ -39,7 +38,9 @@ import {
   newAnnotationId,
   removeAnnotation,
   replaceAnnotation,
+  styleFor,
 } from './model.ts';
+import { paintOf } from './paint.ts';
 import type { TextFieldPlacement } from './text-field.ts';
 import { type Viewport, imageToScreen } from './viewport.ts';
 
@@ -52,7 +53,7 @@ export function isLabelTool(tool: string): tool is LabelTool {
 }
 
 export function newLabelTemplate(kind: LabelTool, style: Style, fontSize: number): LabelTemplate {
-  const common = { id: newAnnotationId(), x: 0, y: 0, fontSize, style: { ...style } };
+  const common = { id: newAnnotationId(), x: 0, y: 0, fontSize, style: styleFor(kind, style, fontSize) };
   if (kind === 'step') return { ...common, kind };
   if (kind === 'text') return { ...common, kind, text: '' };
   return { ...common, kind, text: '', tail: { x: 0, y: 0 } };
@@ -144,7 +145,7 @@ export function textFieldPlacement(annotation: TextualAnnotation, viewport: View
     height: layout.height * scale,
     fontFamily: LABEL_FONT_FAMILY,
     fontWeight: LABEL_FONT_WEIGHT,
-    caretColor: annotation.kind === 'callout' ? contrastingTextColor(annotation.style.color) : annotation.style.color,
+    caretColor: paintOf(annotation).textColor,
   };
 }
 

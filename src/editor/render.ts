@@ -15,28 +15,33 @@ import {
   STEP_FONT_WEIGHT,
   calloutCornerRadius,
   calloutTail,
-  contrastingTextColor,
+  hasTextFrame,
+  labelBounds,
   labelBox,
   labelFont,
   layoutText,
   stepNumbers,
   stepRadius,
+  textFrame,
   textOrigin,
 } from './labels.ts';
 import {
   type Annotation,
+  type Box,
   type BoxAnnotation,
   type CalloutAnnotation,
   type LabelAnnotation,
   type Point,
   type StepAnnotation,
+  type TextAnnotation,
   type TextualAnnotation,
   drawingOrder,
   isBoxAnnotation,
-  isFilled,
   isLabelAnnotation,
   isRedaction,
+  styleOf,
 } from './model.ts';
+import { type Paint, paintOf } from './paint.ts';
 import { type PixelRect, blur, coveredPixels, pixelate } from './redact.ts';
 
 /** How strongly a highlight tints what is under it (0 = invisible, 1 = solid). */
@@ -54,7 +59,8 @@ export function drawAnnotation(context: CanvasRenderingContext2D, annotation: An
     drawLabel(context, annotation, 1);
     return;
   }
-  const { color, strokeWidth } = annotation.style;
+  const paint = paintOf(annotation);
+  const { color, strokeWidth } = styleOf(annotation);
   context.save();
   context.strokeStyle = color;
   context.fillStyle = color;
@@ -82,8 +88,7 @@ export function drawAnnotation(context: CanvasRenderingContext2D, annotation: An
         context.lineJoin = 'miter';
         context.rect(annotation.x, annotation.y, annotation.width, annotation.height);
       }
-      if (isFilled(annotation)) context.fill();
-      context.stroke();
+      fillAndStroke(context, paint);
     }
   } else if (annotation.kind === 'line') {
     context.beginPath();
@@ -91,20 +96,62 @@ export function drawAnnotation(context: CanvasRenderingContext2D, annotation: An
     context.lineTo(annotation.end.x, annotation.end.y);
     context.stroke();
   } else {
-    // kind === 'arrow'.
-    const { shaftEnd, head } = arrowGeometry(annotation.start, annotation.end, strokeWidth);
+    // kind === 'arrow': the shaft stops a little inside each head so its round cap does
+    // not poke out of the head's tip.
+    const atEnd = arrowGeometry(annotation.start, annotation.end, strokeWidth);
+    const atStart = arrowGeometry(annotation.end, annotation.start, strokeWidth);
+    const shaftStart = paint.heads.start ? atStart.shaftEnd : annotation.start;
+    const shaftEnd = paint.heads.end ? atEnd.shaftEnd : annotation.end;
     context.beginPath();
-    context.moveTo(annotation.start.x, annotation.start.y);
+    context.moveTo(shaftStart.x, shaftStart.y);
     context.lineTo(shaftEnd.x, shaftEnd.y);
     context.stroke();
-    context.beginPath();
-    context.moveTo(head[0].x, head[0].y);
-    context.lineTo(head[1].x, head[1].y);
-    context.lineTo(head[2].x, head[2].y);
-    context.closePath();
-    context.fill();
+    if (paint.heads.end) drawArrowHead(context, atEnd.head);
+    if (paint.heads.start) drawArrowHead(context, atStart.head);
   }
   context.restore();
+}
+
+function drawArrowHead(context: CanvasRenderingContext2D, head: Point[]): void {
+  context.beginPath();
+  context.moveTo(head[0].x, head[0].y);
+  context.lineTo(head[1].x, head[1].y);
+  context.lineTo(head[2].x, head[2].y);
+  context.closePath();
+  context.fill();
+}
+
+/**
+ * Fills the current path (at the fill's opacity) and then strokes it, so the outline sits
+ * over the fill. Either can be missing. `shadow` gives an opaque fill a soft drop shadow
+ * (callouts and steps); a see-through fill gets none, as the shadow would show through.
+ */
+function fillAndStroke(context: CanvasRenderingContext2D, paint: Paint, shadow?: Shadow): void {
+  if (paint.fill) {
+    context.save();
+    context.fillStyle = paint.fill.color;
+    context.globalAlpha = paint.fill.opacity;
+    if (shadow && paint.fill.opacity === 1) {
+      context.shadowColor = 'rgba(0, 0, 0, 0.3)';
+      context.shadowBlur = shadow.blur;
+      context.shadowOffsetY = shadow.offsetY;
+    }
+    // With the default 'nonzero' rule, overlapping parts of one path (a callout's bubble
+    // and tail) are filled once when both are traced in the same direction.
+    context.fill('nonzero');
+    context.restore();
+  }
+  if (paint.outline) {
+    context.strokeStyle = paint.outline.color;
+    context.lineWidth = paint.outline.width;
+    context.stroke();
+  }
+}
+
+/** A soft drop shadow, in image pixels, that lifts bubbles and steps off busy screenshots. */
+interface Shadow {
+  blur: number;
+  offsetY: number;
 }
 
 /**
@@ -219,14 +266,27 @@ function sourceSize(source: CanvasImageSource): { width: number; height: number 
   return null;
 }
 
-// ---- Labels: text, callouts, and steps (TASK-12) ----
+// ---- Labels: text, callouts, and steps (TASK-12, styles TASK-32) ----
 
 function drawLabel(context: CanvasRenderingContext2D, annotation: LabelAnnotation, stepNumber: number): void {
+  const paint = paintOf(annotation);
   context.save();
-  if (annotation.kind === 'step') drawStep(context, annotation, stepNumber);
-  else if (annotation.kind === 'callout') drawCallout(context, annotation);
-  else drawText(context, annotation, annotation.style.color);
+  if (annotation.kind === 'step') drawStep(context, annotation, paint, stepNumber);
+  else if (annotation.kind === 'callout') drawCallout(context, annotation, paint);
+  else {
+    if (hasTextFrame(annotation)) drawTextFrame(context, annotation, paint);
+    drawText(context, annotation, paint.textColor);
+  }
   context.restore();
+}
+
+/** The rounded box behind a text box that has a fill or an outline. */
+function drawTextFrame(context: CanvasRenderingContext2D, annotation: TextAnnotation, paint: Paint): void {
+  const frame = textFrame(annotation);
+  context.beginPath();
+  context.roundRect(frame.x, frame.y, frame.width, frame.height, annotation.fontSize * 0.2);
+  context.lineJoin = 'round';
+  fillAndStroke(context, paint);
 }
 
 /**
@@ -246,31 +306,69 @@ function drawText(context: CanvasRenderingContext2D, annotation: TextualAnnotati
   });
 }
 
-/** A rounded bubble in the annotation's colour with a pointer tail, and the text on it
- * in black or white, whichever reads better. */
-function drawCallout(context: CanvasRenderingContext2D, annotation: CalloutAnnotation): void {
+/** A rounded bubble with a pointer tail, with its fill and outline, and the text on it. */
+function drawCallout(context: CanvasRenderingContext2D, annotation: CalloutAnnotation, paint: Paint): void {
   const box = labelBox(annotation);
   const radius = calloutCornerRadius(box, annotation.fontSize);
-  const [baseA, tip, baseB] = clockwise(calloutTail(annotation));
-  context.fillStyle = annotation.style.color;
-  // A soft shadow lifts the bubble off busy screenshots.
-  context.shadowColor = 'rgba(0, 0, 0, 0.3)';
-  context.shadowBlur = annotation.fontSize * 0.3;
-  context.shadowOffsetY = annotation.fontSize * 0.08;
-  // Bubble and tail in one path, filled once, so the shadow is not drawn twice where they overlap.
+  const tail = clockwise(calloutTail(annotation));
+  // Bubble and tail in one path, filled once, so the shadow is not drawn twice where they
+  // overlap (roundRect goes clockwise, and so does the tail; see `fillAndStroke`).
   context.beginPath();
+  traceBubble(context, box, radius, tail);
+  const shadow = { blur: annotation.fontSize * 0.3, offsetY: annotation.fontSize * 0.08 };
+  fillAndStroke(context, { ...paint, outline: null }, shadow);
+  if (paint.outline) strokeCalloutOutline(context, annotation, box, radius, tail, paint.outline);
+  drawText(context, annotation, paint.textColor);
+}
+
+function traceBubble(context: CanvasRenderingContext2D, box: Box, radius: number, tail: [Point, Point, Point]): void {
   context.roundRect(box.x, box.y, box.width, box.height, radius);
-  context.moveTo(baseA.x, baseA.y);
-  context.lineTo(tip.x, tip.y);
-  context.lineTo(baseB.x, baseB.y);
+  traceTriangle(context, tail);
+}
+
+function traceTriangle(context: CanvasRenderingContext2D, [a, b, c]: [Point, Point, Point]): void {
+  context.moveTo(a.x, a.y);
+  context.lineTo(b.x, b.y);
+  context.lineTo(c.x, c.y);
   context.closePath();
-  // With the default 'nonzero' rule, overlapping parts are filled only when both shapes
-  // are traced in the same direction; roundRect goes clockwise, and so does the tail.
-  context.fill('nonzero');
-  context.shadowColor = 'transparent';
-  context.shadowBlur = 0;
-  context.shadowOffsetY = 0;
-  drawText(context, annotation, contrastingTextColor(annotation.style.color));
+}
+
+/**
+ * Outlines a callout's bubble and tail as one shape. Stroking the path directly would
+ * also draw the tail's edges inside the bubble, so the stroke is clipped to what lies
+ * outside both the bubble and the tail and drawn twice as wide: what remains is an
+ * outline of the full width just outside the shape, with no seam where the tail joins.
+ */
+function strokeCalloutOutline(
+  context: CanvasRenderingContext2D,
+  annotation: CalloutAnnotation,
+  box: Box,
+  radius: number,
+  tail: [Point, Point, Point],
+  outline: { color: string; width: number },
+): void {
+  const bounds = labelBounds(annotation);
+  const margin = outline.width * 2 + 2;
+  const around = () =>
+    context.rect(bounds.x - margin, bounds.y - margin, bounds.width + margin * 2, bounds.height + margin * 2);
+  context.save();
+  // Outside the bubble: the area around it with the bubble cut out ('evenodd')...
+  context.beginPath();
+  around();
+  context.roundRect(box.x, box.y, box.width, box.height, radius);
+  context.clip('evenodd');
+  // ...and outside the tail. A second clip intersects with the first.
+  context.beginPath();
+  around();
+  traceTriangle(context, tail);
+  context.clip('evenodd');
+  context.beginPath();
+  traceBubble(context, box, radius, tail);
+  context.strokeStyle = outline.color;
+  context.lineWidth = outline.width * 2;
+  context.lineJoin = 'round';
+  context.stroke();
+  context.restore();
 }
 
 /** The triangle's corners in clockwise order on screen (y pointing down), matching roundRect. */
@@ -280,24 +378,16 @@ function clockwise([a, b, c]: [Point, Point, Point]): [Point, Point, Point] {
   return signedArea >= 0 ? [a, b, c] : [c, b, a];
 }
 
-/** A filled circle with a thin white ring and its number in the middle. */
-function drawStep(context: CanvasRenderingContext2D, annotation: StepAnnotation, stepNumber: number): void {
+/** A circle with its fill and outline (before TASK-32 always a thin white ring), and its number. */
+function drawStep(context: CanvasRenderingContext2D, annotation: StepAnnotation, paint: Paint, stepNumber: number): void {
   const radius = stepRadius(annotation.fontSize);
   context.beginPath();
   context.arc(annotation.x, annotation.y, radius, 0, Math.PI * 2);
-  context.fillStyle = annotation.style.color;
-  context.shadowColor = 'rgba(0, 0, 0, 0.3)';
-  context.shadowBlur = annotation.fontSize * 0.3;
-  context.fill();
-  context.shadowColor = 'transparent';
-  context.shadowBlur = 0;
-  context.lineWidth = Math.max(1, annotation.fontSize * 0.08);
-  context.strokeStyle = '#ffffff';
-  context.stroke();
+  fillAndStroke(context, paint, { blur: annotation.fontSize * 0.3, offsetY: 0 });
 
   const label = String(stepNumber);
   context.font = labelFont(annotation.fontSize, STEP_FONT_WEIGHT);
-  context.fillStyle = contrastingTextColor(annotation.style.color);
+  context.fillStyle = paint.textColor;
   context.textAlign = 'center';
   context.textBaseline = 'alphabetic';
   // Centre the digits' actual ink vertically: digits have no descenders, so 'middle'
