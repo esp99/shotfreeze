@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Prototype B: floating style bar at the selection</title>
+    <link rel="stylesheet" href="shared.css" />
+    <style>
+      body { background: #2b2f36; }
+      .toolbar { display: flex; align-items: center; gap: 2px; padding: 6px 10px; background: #1f2329; color: #e6e8eb; }
+      .toolbar button { border: none; background: none; color: inherit; border-radius: 6px; padding: 6px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+      .toolbar button:hover { background: #343a42; }
+      .toolbar button[aria-checked='true'] { background: #0969da; color: #fff; }
+      .toolbar .sep { width: 1px; height: 22px; background: #3b4149; margin: 0 6px; }
+      .toolbar .spacer { flex: 1; }
+      .toolbar .status { color: #9aa1aa; font-size: 12px; margin-right: 8px; }
+      .toolbar .default-style { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid #3b4149; border-radius: 6px; font-size: 12px; color: #c9ced4; }
+      .toolbar .default-style i { width: 14px; height: 14px; border-radius: 3px; display: inline-block; }
+      .stage { flex: 1; position: relative; display: grid; place-items: center; overflow: hidden; }
+      #scene { box-shadow: 0 6px 30px rgba(0, 0, 0, 0.5); }
+      .bar {
+        position: absolute; display: flex; align-items: center; gap: 2px; padding: 4px; background: #fff; border-radius: 10px;
+        box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35); transition: left 0.12s, top 0.12s;
+      }
+      .bar > button { border: none; background: none; border-radius: 6px; padding: 4px 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+      .bar > button:hover, .bar > button[aria-expanded='true'] { background: #eef0f3; }
+      .bar .sep { width: 1px; height: 20px; background: #e3e5e8; margin: 0 2px; }
+      .chip { width: 18px; height: 18px; border-radius: 4px; border: 1px solid rgba(0, 0, 0, 0.25); display: inline-block; position: relative; overflow: hidden; }
+      .chip.ring { border-radius: 50%; background: transparent !important; }
+      .chip .layer { position: absolute; inset: 0; }
+      .width-glyph { width: 22px; display: inline-flex; align-items: center; }
+      .width-glyph span { display: block; width: 100%; background: #1c2024; border-radius: 2px; }
+      .popover {
+        position: absolute; background: #fff; border-radius: 10px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35); padding: 10px; width: 236px; z-index: 2;
+      }
+      .popover h4 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: #60646c; }
+      .popover .row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+      .popover input[type='range'] { flex: 1; }
+      .widths { display: flex; gap: 4px; }
+      .widths button { flex: 1; height: 32px; border: 1px solid #d9dce1; background: #fff; border-radius: 6px; cursor: pointer; display: grid; place-items: center; }
+      .widths button[aria-pressed='true'] { border-color: #0969da; background: #e6f0fc; }
+      .widths button span { display: block; width: 20px; background: #1c2024; border-radius: 2px; }
+      .styles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+      .styles button { border: 1px solid #d9dce1; background: #fff; border-radius: 6px; padding: 2px; cursor: pointer; }
+      .styles button:hover { border-color: #0969da; }
+      .styles .preset-preview { width: 100%; height: auto; }
+      .seg { display: flex; gap: 4px; }
+      .seg button { flex: 1; border: 1px solid #d9dce1; background: #fff; border-radius: 6px; padding: 4px; cursor: pointer; }
+      .seg button[aria-pressed='true'] { border-color: #0969da; background: #e6f0fc; }
+      .footer { color: #9aa1aa; font-size: 12px; padding: 4px 12px; display: flex; gap: 12px; background: #1f2329; }
+      .footer .spacer { flex: 1; }
+    </style>
+  </head>
+  <body>
+    <div class="proto-banner">
+      <strong>Prototype B · Floating style bar</strong>
+      <span>Select an object; its style bar appears next to it. Open the chips for details.</span>
+      <span class="spacer"></span>
+      <a href="index.html">All prototypes</a>
+    </div>
+    <div class="toolbar" id="toolbar"></div>
+    <div class="stage" id="stage">
+      <svg id="scene" viewBox="0 0 720 440" width="720" height="440"></svg>
+      <div class="bar" id="bar"></div>
+      <div class="popover" id="popover" hidden></div>
+    </div>
+    <div class="footer"><span>600 × 400 · Region on Display 4</span><span class="spacer"></span><span>100% · Fit</span></div>
+    <script src="icons.js"></script>
+    <script src="shared.js"></script>
+    <script>
+      const toolbar = document.querySelector('#toolbar');
+      TOOLS.forEach(([id, label, key], index) => {
+        if (index === 8 || index === 11) toolbar.insertAdjacentHTML('beforeend', '<span class="sep"></span>');
+        const b = document.createElement('button');
+        b.innerHTML = icon(id);
+        b.title = `${label} (${key})`;
+        b.setAttribute('aria-checked', String(id === 'select'));
+        b.addEventListener('click', () => toolbar.querySelectorAll('[aria-checked]').forEach((x) => x.setAttribute('aria-checked', String(x === b))));
+        toolbar.append(b);
+      });
+      toolbar.insertAdjacentHTML(
+        'beforeend',
+        `<span class="sep"></span><span class="default-style" title="Style for new shapes: the last one used">New shapes: <i style="background:#e5484d"></i> 4 px</span>
+         <span class="spacer"></span><span class="status">All changes saved</span>
+         <button title="Undo">${icon('undo')}</button><button title="Redo">${icon('redo')}</button><span class="sep"></span>
+         <button title="Copy (Ctrl+C)">${icon('copy')} Copy</button><button title="Export (Ctrl+S)">${icon('export')} Export…</button>`,
+      );
+
+      const stage = document.querySelector('#stage');
+      const bar = document.querySelector('#bar');
+      const popover = document.querySelector('#popover');
+      let openPanel = null;
+      let lastBox = null;
+
+      const chip = (color, opacity = 1, ring = false) =>
+        `<span class="chip ${ring ? 'ring' : ''} ${opacity < 1 || color === null ? 'checker' : ''}" style="${ring ? `border:3px solid ${color ?? '#c9ced4'}` : ''}">${
+          ring || color === null ? '' : `<span class="layer" style="background:${color};opacity:${opacity}"></span>`
+        }</span>`;
+
+      function renderBar(o) {
+        bar.replaceChildren();
+        const add = (id, html, title) => {
+          const b = document.createElement('button');
+          b.innerHTML = html;
+          b.title = title;
+          b.setAttribute('aria-expanded', String(openPanel === id));
+          b.addEventListener('click', (event) => {
+            event.stopPropagation();
+            openPanel = openPanel === id ? null : id;
+            renderBar(Proto.objects[Proto.selected()]);
+          });
+          bar.append(b);
+          return b;
+        };
+        add('styles', `${icon('star')}<span>Styles</span>`, 'Quick styles');
+        bar.insertAdjacentHTML('beforeend', '<span class="sep"></span>');
+        if (o.kind === 'text') add('text', `<b style="color:${o.textColor};font-size:15px">A</b><span>${o.fontSize}</span>`, 'Text colour and size');
+        add('outline', chip(o.width > 0 ? o.outline : null, 1, true), o.kind === 'arrow' ? 'Line colour' : 'Outline colour');
+        if ('fillOn' in o) add('fill', chip(o.fillOn ? o.fill : null, o.fillOn ? o.fillOpacity : 1), 'Fill');
+        add('width', `<span class="width-glyph"><span style="height:${Math.max(1, Math.min(8, o.width / 2))}px"></span></span>`, 'Width');
+        if (o.kind === 'arrow') add('heads', icon('arrow'), 'Arrow heads');
+        bar.insertAdjacentHTML('beforeend', '<span class="sep"></span>');
+        const del = document.createElement('button');
+        del.innerHTML = icon('trash');
+        del.title = 'Delete';
+        bar.append(del);
+        renderPopover(o);
+        place();
+      }
+
+      function renderPopover(o) {
+        popover.hidden = openPanel === null;
+        popover.replaceChildren();
+        if (openPanel === null) return;
+        const h = (text) => popover.insertAdjacentHTML('beforeend', `<h4>${text}</h4>`);
+        if (openPanel === 'styles') {
+          h('Quick styles');
+          const grid = document.createElement('div');
+          grid.className = 'styles';
+          for (const p of Proto.PRESETS) {
+            const b = document.createElement('button');
+            b.title = p.name;
+            b.append(Proto.presetPreview(p, o.kind));
+            b.addEventListener('click', () => Proto.applyStyle(p.style));
+            grid.append(b);
+          }
+          popover.append(grid);
+          popover.insertAdjacentHTML('beforeend', '<div class="row"><button class="seg-like">Save current as style</button></div>');
+        } else if (openPanel === 'outline') {
+          h(o.kind === 'arrow' ? 'Line colour' : 'Outline colour');
+          popover.append(Proto.swatches(o.width > 0 ? o.outline : null, (c) => Proto.applyStyle(c === null ? { width: 0 } : { outline: c, width: o.width || 2 }), { allowNone: o.kind !== 'arrow' }));
+        } else if (openPanel === 'fill') {
+          h('Fill');
+          popover.append(Proto.swatches(o.fillOn ? o.fill : null, (c) => Proto.applyStyle(c === null ? { fillOn: false } : { fill: c, fillOn: true }), { allowNone: true }));
+          const row = document.createElement('div');
+          row.className = 'row';
+          row.innerHTML = `<span>See-through</span><input type="range" min="0.1" max="1" step="0.05" value="${o.fillOpacity}"><span>${Math.round(o.fillOpacity * 100)}%</span>`;
+          row.querySelector('input').addEventListener('input', (e) => Proto.applyStyle({ fillOpacity: Number(e.target.value), fillOn: true }));
+          popover.append(row);
+        } else if (openPanel === 'width') {
+          h('Width');
+          const widths = document.createElement('div');
+          widths.className = 'widths';
+          for (const w of [1, 2, 4, 6, 8, 12]) {
+            const b = document.createElement('button');
+            b.innerHTML = `<span style="height:${Math.max(1, w / 1.5)}px"></span>`;
+            b.title = `${w} px`;
+            b.setAttribute('aria-pressed', String(o.width === w));
+            b.addEventListener('click', () => Proto.applyStyle({ width: w }));
+            widths.append(b);
+          }
+          popover.append(widths);
+          const row = document.createElement('div');
+          row.className = 'row';
+          row.innerHTML = `<input type="range" min="${o.kind === 'arrow' ? 1 : 0}" max="24" value="${o.width}"><span>${o.width} px</span>`;
+          row.querySelector('input').addEventListener('input', (e) => Proto.applyStyle({ width: Number(e.target.value) }));
+          popover.append(row);
+        } else if (openPanel === 'text') {
+          h('Text colour');
+          popover.append(Proto.swatches(o.textColor, (c) => Proto.applyStyle({ textColor: c })));
+          const row = document.createElement('div');
+          row.className = 'row';
+          row.innerHTML = `<span>Size</span><input type="range" min="10" max="64" value="${o.fontSize}"><span>${o.fontSize}</span>`;
+          row.querySelector('input').addEventListener('input', (e) => Proto.applyStyle({ fontSize: Number(e.target.value) }));
+          popover.append(row);
+        } else if (openPanel === 'heads') {
+          h('Arrow heads');
+          const seg = document.createElement('div');
+          seg.className = 'seg';
+          for (const [v, label] of [['end', 'End'], ['both', 'Both'], ['none', 'None']]) {
+            const b = document.createElement('button');
+            b.textContent = label;
+            b.setAttribute('aria-pressed', String(o.heads === v));
+            b.addEventListener('click', () => Proto.applyStyle({ heads: v }));
+            seg.append(b);
+          }
+          popover.append(seg);
+        }
+      }
+
+      /** Puts the bar just above the selection (below it if there is no room), and the popover under the bar. */
+      function place() {
+        if (!lastBox) return;
+        const svg = document.querySelector('#scene');
+        const matrix = svg.getScreenCTM();
+        const stageRect = stage.getBoundingClientRect();
+        const toStage = (x, y) => {
+          const p = new DOMPoint(x, y).matrixTransform(matrix);
+          return { x: p.x - stageRect.left, y: p.y - stageRect.top };
+        };
+        const top = toStage(lastBox.x, lastBox.y);
+        const bottom = toStage(lastBox.x + lastBox.width, lastBox.y + lastBox.height);
+        const barHeight = bar.offsetHeight;
+        let y = top.y - barHeight - 14;
+        if (y < 8) y = bottom.y + 14;
+        const x = Math.min(Math.max(8, top.x), stageRect.width - bar.offsetWidth - 8);
+        bar.style.left = `${x}px`;
+        bar.style.top = `${y}px`;
+        popover.style.left = `${Math.min(x, stageRect.width - 252)}px`;
+        popover.style.top = `${y + barHeight + 6}px`;
+      }
+
+      document.addEventListener('scene-drawn', (event) => {
+        lastBox = event.detail.box;
+      });
+      document.addEventListener('click', (event) => {
+        if (!popover.contains(event.target) && !bar.contains(event.target) && openPanel) {
+          openPanel = null;
+          renderBar(Proto.objects[Proto.selected()]);
+        }
+      });
+      window.addEventListener('resize', place);
+      Proto.start((o) => renderBar(o));
+    </script>
+  </body>
+</html>

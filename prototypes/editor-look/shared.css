@@ -1,0 +1,50 @@
+/* Shared look for the TASK-28 prototypes. */
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font: 13px/1.4 'Segoe UI', system-ui, sans-serif;
+  color: #1c2024;
+  background: #e8eaee;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+button { font: inherit; color: inherit; }
+.proto-banner {
+  background: #1c2024;
+  color: #fff;
+  padding: 6px 12px;
+  font-size: 12px;
+  display: flex;
+  gap: 16px;
+  align-items: center;
+}
+.proto-banner a { color: #9cd0ff; }
+.proto-banner .spacer { flex: 1; }
+#scene { display: block; max-width: 100%; max-height: 100%; background: #fff; box-shadow: 0 2px 12px rgba(0, 0, 0, 0.2); }
+#scene .object { cursor: pointer; }
+#scene .selection { fill: none; stroke: #0969da; stroke-dasharray: 4 3; stroke-width: 1; pointer-events: none; }
+#scene .handle { fill: #fff; stroke: #0969da; stroke-width: 1; pointer-events: none; }
+.swatches { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.swatch {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 0, 0, 0.25);
+  padding: 0;
+  cursor: pointer;
+}
+.swatch.current { outline: 2px solid #0969da; outline-offset: 2px; }
+.swatch.none {
+  background: linear-gradient(135deg, #fff 45%, #e5484d 45%, #e5484d 55%, #fff 55%);
+}
+.swatches input[type='color'] { width: 24px; height: 22px; padding: 0; border: none; background: none; cursor: pointer; }
+.preset-preview { border-radius: 4px; display: block; }
+.checker {
+  background-image: linear-gradient(45deg, #ccc 25%, transparent 25%), linear-gradient(-45deg, #ccc 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #ccc 75%), linear-gradient(-45deg, transparent 75%, #ccc 75%);
+  background-size: 8px 8px;
+  background-position: 0 0, 0 4px, 4px -4px, -4px 0;
+}
+.icon { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.hint { color: #60646c; font-size: 12px; }

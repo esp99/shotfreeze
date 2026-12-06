@@ -1,10 +1,11 @@
 ---
 id: TASK-28
 title: 'Spike: friendlier editor look and feel'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-12-05T21:21:01Z'
-updated_date: '2026-12-05T21:21:09Z'
+updated_date: '2026-12-06T09:10:48Z'
 labels:
   - editor
 milestone: m-2
@@ -30,8 +31,30 @@ The editor tools work (TASK-9 to TASK-14), but the owner finds the toolbar UI pl
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Two or three distinct HTML prototypes of the editor UI, viewable in a browser, each showing the toolbar, the canvas area, and the properties of a selected rectangle, arrow and text box
-- [ ] #2 Each prototype shows how to set outline colour, fill colour, fill on or off with transparency, line width, and quick style presets for the selected object
-- [ ] #3 A short comparison of the prototypes (strengths, effort, impact on edits.json and the style model) is recorded in the task
+- [x] #1 Two or three distinct HTML prototypes of the editor UI, viewable in a browser, each showing the toolbar, the canvas area, and the properties of a selected rectangle, arrow and text box
+- [x] #2 Each prototype shows how to set outline colour, fill colour, fill on or off with transparency, line width, and quick style presets for the selected object
+- [x] #3 A short comparison of the prototypes (strengths, effort, impact on edits.json and the style model) is recorded in the task
 - [ ] #4 The owner picks a direction, and follow-up implementation tasks with acceptance criteria are created in the backlog
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Three static prototypes in prototypes/editor-look/ sharing a mock scene (rectangle, arrow, text box) and a style model: A inspector panel, B floating style bar, C style gallery strip.
+2. Check them in headless Edge (no script errors, screenshots per selection).
+3. Record the comparison in the task and index.html.
+4. Owner picks a direction; then create implementation tasks.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Prototypes: open prototypes/editor-look/index.html in a browser (A a-inspector.html, B b-floating.html, C c-gallery.html). Own icons and layout; nothing copied from Snagit.
+Comparison:
+- A Tool rail + inspector panel: everything visible, room to grow (dash, shadow, arrange), easiest to learn; costs ~260 px width, weak in narrow windows. Effort medium.
+- B Floating style bar at the selection: most canvas space, controls where you look; can cover nearby content, two clicks for most settings, placement must follow zoom/pan. Effort medium-high.
+- C Style gallery strip (second toolbar row): one-click looks with previews, good for repeated styles; two rows, cramped fine-tuning, depends on good defaults. Effort medium.
+Style model impact (all three): Style gets fillColor (fill on when set) + fillOpacity; color stays the outline; width 0 = no outline for closed shapes and labels; text/callout get textColor and bubble fill; arrows get heads (end/both/none). Old fill:true reads as fillColor=color, opacity 1, so edits.json can stay version 1 with optional fields. settings.json: one default style per tool plus saved quick styles. render.ts/export.ts draw the new fields; toolbar + updateControls are replaced.
+My recommendation: A, possibly with C's style previews as its Quick styles section (A already shows them); B's floating bar could come later as a shortcut.
+Waiting for the owner's pick (AC #4).
+<!-- SECTION:NOTES:END -->

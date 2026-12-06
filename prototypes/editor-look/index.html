@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Editor look and feel: prototypes (TASK-28)</title>
+    <link rel="stylesheet" href="shared.css" />
+    <style>
+      body { display: block; height: auto; background: #f6f7f9; }
+      main { max-width: 880px; margin: 32px auto; padding: 0 20px; }
+      .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 20px 0; }
+      .card { background: #fff; border: 1px solid #d9dce1; border-radius: 10px; padding: 14px; text-decoration: none; color: inherit; }
+      .card:hover { border-color: #0969da; }
+      .card h2 { font-size: 15px; margin: 0 0 6px; }
+      table { border-collapse: collapse; width: 100%; background: #fff; }
+      th, td { border: 1px solid #e3e5e8; padding: 6px 8px; vertical-align: top; text-align: left; }
+      th { background: #f0f1f3; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Editor look and feel: three prototypes</h1>
+      <p>Static mock-ups for TASK-28. Open each one, click the rectangle, the arrow, and the text box, and try the controls. Nothing here is wired to the app.</p>
+      <div class="cards">
+        <a class="card" href="a-inspector.html"><h2>A · Tool rail + inspector</h2>Tools in a labelled column on the left; a properties panel on the right with quick styles, outline, fill, and arrow or text options for the selection.</a>
+        <a class="card" href="b-floating.html"><h2>B · Floating style bar</h2>An icon toolbar on top and a small bar next to the selected object. Its chips (styles, outline, fill, width) open small pop-ups.</a>
+        <a class="card" href="c-gallery.html"><h2>C · Style gallery strip</h2>A second toolbar row with one-click style tiles for the current tool or selection, and compact fine-tuning at its right.</a>
+      </div>
+      <h2>What all three share</h2>
+      <ul>
+        <li>Separate outline and fill colours; fill can be off, solid, or see-through; outline can be off (for marker-like boxes).</li>
+        <li>Quick styles: one click applies a saved look; the current look can be saved as a new style.</li>
+        <li>Changing a control restyles the selection and becomes the style for new objects of that kind (per tool, unlike today's single shared style).</li>
+      </ul>
+      <h2>Comparison</h2>
+      <table>
+        <tr><th></th><th>A · Inspector</th><th>B · Floating bar</th><th>C · Gallery strip</th></tr>
+        <tr><td>Strengths</td><td>Everything visible at once; room for more options later (shadow, dash, arrow heads, arrange); easy to learn.</td><td>Most canvas space; controls appear where you look; feels modern and light.</td><td>Fastest for repeated looks: one click per style; previews show the result before applying.</td></tr>
+        <tr><td>Weaknesses</td><td>Takes about 260 px of width; panel is empty-ish with nothing selected.</td><td>Bar can cover nearby content; two clicks for most settings; harder to discover new-object style.</td><td>Two toolbar rows; fine-tuning is cramped; gallery needs good default styles to shine.</td></tr>
+        <tr><td>Effort</td><td>Medium: new layout and panel; straightforward DOM.</td><td>Medium-high: placement next to the selection while zooming and panning, pop-up focus and keyboard handling.</td><td>Medium: strip and previews; previews can reuse render.ts.</td></tr>
+        <tr><td>Fits narrow windows</td><td>Poorly (panel would need to collapse).</td><td>Well.</td><td>OK (gallery scrolls).</td></tr>
+      </table>
+      <h2>Impact on edits.json and the style model (same for all three)</h2>
+      <ul>
+        <li><code>Style</code> gains <code>fillColor</code> (fill on when set) and <code>fillOpacity</code>; <code>color</code> stays the outline colour. Old files keep working: <code>fill: true</code> reads as <code>fillColor = color</code>, opacity 1. Width 0 means no outline (rectangles, ellipses, labels only).</li>
+        <li>Text and callouts gain <code>textColor</code> and a bubble fill; arrows gain <code>heads</code> (end, both, none). Highlight could become a rectangle style, but can stay a tool.</li>
+        <li><code>edits.json</code> stays version 1 if new fields are optional and old readers ignore them; a version bump is only needed if a field changes meaning.</li>
+        <li><code>settings.json</code>: <code>editorStyle</code> becomes one style per tool, plus a list of saved quick styles.</li>
+        <li><code>render.ts</code> and <code>export.ts</code> need the new fill and text colours; the editor's toolbar and <code>updateControls</code> are replaced by the chosen panel.</li>
+      </ul>
+    </main>
+  </body>
+</html>
