@@ -46,9 +46,10 @@ pub enum AfterCapture {
     /// Only save to the library.
     Save,
     /// Also put the image on the clipboard, ready to paste.
-    #[default]
     Copy,
-    /// Also open the capture in the editor.
+    /// Also open the capture in the editor (the default: the clipboard stays untouched
+    /// until the user presses Copy there).
+    #[default]
     Edit,
     /// Copy to the clipboard and open the editor.
     CopyAndEdit,
@@ -186,9 +187,14 @@ mod tests {
     }
 
     #[test]
-    fn after_capture_defaults_to_copy_and_survives_saving() {
+    fn after_capture_defaults_to_edit_and_survives_saving() {
         let old: Settings = serde_json::from_str(r#"{ "captureHotkey": "Ctrl+Shift+S" }"#).unwrap();
-        assert_eq!(old.after_capture, AfterCapture::Copy);
+        assert_eq!(old.after_capture, AfterCapture::Edit);
+        assert_eq!(Settings::default().after_capture, AfterCapture::Edit);
+
+        // A file that already stores an action keeps it.
+        let stored: Settings = serde_json::from_str(r#"{ "afterCapture": "copy" }"#).unwrap();
+        assert_eq!(stored.after_capture, AfterCapture::Copy);
 
         let dir = temp_config_dir("after-capture");
         let file = SettingsFile::new(&dir);
