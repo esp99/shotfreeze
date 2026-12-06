@@ -1,0 +1,75 @@
+// Loading a capture into the editor and saving before the window closes.
+import { invoke } from '@tauri-apps/api/core';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { type CaptureMetadata, describeSource } from '../captures';
+import { showError, ui } from './dom.ts';
+import { commitEdit, saver } from './edits.ts';
+import { createHistory } from './history.ts';
+import { DEFAULT_STYLE, type Style, parseEdits, sanitizeStyle } from './model.ts';
+import { state } from './state.ts';
+import { finishTextEdit } from './text-editing.ts';
+import { applyCrop, updateControls } from './toolbar.ts';
+import { fitToWindow, resizeCanvas } from './view.ts';
+
+const CLOSE_SAVE_TIMEOUT_MS = 5000;
+
+const timeout = (ms: number) =>
+  new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Saving took too long')), ms));
+
+/** Saves before the window goes away. Once a page listens for this, Tauri waits for the
+ * handler and then closes the window, unless the handler calls `preventDefault()`. */
+export function installCloseHandler() {
+  void getCurrentWindow().onCloseRequested(async (event) => {
+    finishTextEdit();
+    if (state.draft && !state.gesture) commitEdit(state.draft);
+    // Closing while cropping keeps the crop as shown, like switching tools does.
+    if (state.tool === 'crop' && !state.gesture) applyCrop();
+    try {
+      await Promise.race([saver.flush(), timeout(CLOSE_SAVE_TIMEOUT_MS)]);
+    } catch (error) {
+      if (!window.confirm(`Your latest edits could not be saved (${String(error)}). Close anyway?`)) {
+        event.preventDefault();
+      }
+    }
+  });
+}
+
+/** Loads the capture's metadata, edits, and original image, then shows it fitted. */
+export async function openCapture(id: string) {
+  state.captureId = id;
+  const [capture, rawEdits, protocolUrl, savedStyle] = await Promise.all([
+    invoke<CaptureMetadata>('get_capture', { id }),
+    invoke<unknown>('load_edits', { id }),
+    invoke<string>('snapshot_protocol_url'),
+    invoke<Style>('get_editor_style').catch(() => DEFAULT_STYLE),
+  ]);
+  ui.title.textContent = new Date(capture.capturedAt).toLocaleString();
+  ui.details.textContent = `${capture.width} × ${capture.height} · ${describeSource(capture.source)}`;
+  state.defaultStyle = sanitizeStyle(savedStyle);
+
+  const parsed = parseEdits(rawEdits);
+  if (parsed.ok) {
+    state.history = createHistory(parsed.document);
+    if (parsed.skipped > 0) {
+      showError(`${parsed.skipped} saved annotation(s) could not be read and will be dropped when this capture is edited.`);
+    }
+    const count = parsed.document.annotations.length;
+    ui.saveStatus.textContent = rawEdits === null ? 'No edits yet' : `${count} annotation${count === 1 ? '' : 's'} loaded`;
+  } else {
+    state.readOnly = true;
+    showError(parsed.reason);
+  }
+
+  const loaded = new Image();
+  // The image comes from another origin (the snapshot protocol). Requesting it in CORS
+  // mode, which the protocol allows, keeps the canvas readable (not "tainted"), so
+  // export and blur can read its pixels back with getImageData or toBlob.
+  loaded.crossOrigin = 'anonymous';
+  loaded.src = `${protocolUrl}original/${capture.id}`;
+  await loaded.decode();
+  state.image = loaded;
+  state.imageSize = { width: loaded.naturalWidth, height: loaded.naturalHeight };
+  updateControls();
+  fitToWindow();
+  resizeCanvas();
+}

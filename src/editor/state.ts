@@ -1,0 +1,110 @@
+// The editor window's shared state, in one place.
+//
+// Every editor module reads `state`. Each field lists which modules change it, so a
+// change can be traced without searching the whole editor. Nothing here touches the page;
+// the page elements live in dom.ts.
+import { effectiveCrop, fullImageBox } from './crop.ts';
+import type { BoxHandle, Handle } from './geometry.ts';
+import { type History, createHistory } from './history.ts';
+import * as labelTools from './label-tools.ts';
+import { type Annotation, type Box, DEFAULT_STYLE, type EditsDocument, type Point, type Style, emptyDocument, findAnnotation } from './model.ts';
+import type { Size, Viewport } from './viewport.ts';
+
+/** Size of the selection handles, in CSS pixels. */
+export const HANDLE_SIZE = 8;
+/** Extra reach around thin shapes when clicking, in CSS pixels. */
+export const CLICK_TOLERANCE = 4;
+/** Drags shorter than this (in CSS pixels) draw nothing: they were meant as clicks. */
+export const MINIMUM_DRAW_SIZE = 4;
+
+export type Tool = 'select' | 'rectangle' | 'ellipse' | 'arrow' | 'line' | 'highlight' | 'blur' | 'pixelate' | labelTools.LabelTool | 'crop';
+/** Tools that draw a new shape annotation by dragging. */
+export type DrawingTool = Exclude<Tool, 'select' | 'crop' | labelTools.LabelTool>;
+
+/** What the pointer is doing while a button is held down. Resizing and drawing remember
+ * the last pointer position, so pressing or releasing Shift mid-drag can redo the shape. */
+export type Gesture =
+  | { kind: 'pan'; last: Point }
+  | { kind: 'move'; original: Annotation; start: Point }
+  | { kind: 'resize'; original: Annotation; handle: Handle; last?: Point }
+  | { kind: 'draw'; template: Annotation; start: Point; last?: Point }
+  /** Text, callout, or step tool: acts when the button is released (see label-tools.ts). */
+  | { kind: 'place'; template: labelTools.LabelTemplate; start: Point; dragged: boolean }
+  // Crop tool gestures. `original` is the crop rectangle when the drag began, restored
+  // if the drag is cancelled.
+  | { kind: 'crop-resize'; original: Box; handle: BoxHandle }
+  | { kind: 'crop-move'; original: Box; start: Point }
+  | { kind: 'crop-draw'; original: Box; start: Point };
+
+interface EditorState {
+  /** The capture being edited. Set by lifecycle.ts. */
+  captureId: string;
+  /** The untouched original, once loaded, and its size. Set by lifecycle.ts. */
+  image: HTMLImageElement | null;
+  imageSize: Size;
+  /** Committed documents for undo and redo. Changed by edits.ts (and set on load). */
+  history: History<EditsDocument>;
+  /** An edit in progress (dragging, picking a colour). Shown, but not yet an undo step.
+   * Set by pointer.ts and toolbar.ts while editing; cleared by edits.ts on commit. */
+  draft: EditsDocument | null;
+  /** The selected annotation. Changed by edits.ts (`select`) and text-editing.ts. */
+  selectedId: string | null;
+  /** The active tool. Changed by toolbar.ts (`setTool`). */
+  tool: Tool;
+  /**
+   * The crop rectangle being adjusted while the Crop tool is active (image pixels), or null
+   * otherwise. It becomes an edit (one undo step) only when the crop is applied: by
+   * pressing Enter, double-clicking, or switching to another tool. Esc throws it away.
+   * Changed by toolbar.ts and pointer.ts.
+   */
+  cropEdit: Box | null;
+  /** Style for new annotations, remembered in settings.json between sessions. Changed by
+   * toolbar.ts and set on load. */
+  defaultStyle: Style;
+  /** Font size for new text, callouts, and steps, in image pixels. Changed by toolbar.ts. */
+  defaultFontSize: number;
+  /** Zoom and pan. Changed by view.ts. */
+  viewport: Viewport;
+  /** While true, the view refits whenever the window changes size. Zooming or panning
+   * ends it. Changed by view.ts. */
+  fitMode: boolean;
+  /** The pointer gesture in progress. Changed by pointer.ts. */
+  gesture: (Gesture & { pointerId: number }) | null;
+  /** Space is held: dragging pans. Changed by keyboard.ts. */
+  spaceHeld: boolean;
+  /** Set when the edits cannot be safely edited and saved (e.g. written by a newer
+   * version). Set by lifecycle.ts. */
+  readOnly: boolean;
+  /** The text box or callout being typed into, shown in place of its saved version.
+   * Changed by text-editing.ts. */
+  textEdit: labelTools.TextEdit | null;
+}
+
+export const state: EditorState = {
+  captureId: '',
+  image: null,
+  imageSize: { width: 1, height: 1 },
+  history: createHistory(emptyDocument()),
+  draft: null,
+  selectedId: null,
+  tool: 'select',
+  cropEdit: null,
+  defaultStyle: DEFAULT_STYLE,
+  defaultFontSize: labelTools.loadDefaultFontSize(),
+  viewport: { scale: 1, offsetX: 0, offsetY: 0 },
+  fitMode: true,
+  gesture: null,
+  spaceHeld: false,
+  readOnly: false,
+  textEdit: null,
+};
+
+/** The document as shown: the draft or the latest committed one, with the text being typed. */
+export const currentDocument = () => labelTools.withTextEdit(state.draft ?? state.history.present, state.textEdit);
+export const selectedAnnotation = () => findAnnotation(currentDocument(), state.selectedId);
+export const pixelRatio = () => window.devicePixelRatio || 1;
+/** The applied crop, or the whole image when there is none. */
+export const appliedCrop = () => effectiveCrop(state.imageSize, currentDocument().crop);
+/** What Fit and 100% centre on: the whole image while cropping (so the crop can grow),
+ * otherwise the cropped area. */
+export const focusRegion = () => (state.tool === 'crop' ? fullImageBox(state.imageSize) : appliedCrop());
