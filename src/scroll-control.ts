@@ -8,7 +8,7 @@ import { listen } from '@tauri-apps/api/event';
 
 /** Mirrors `ScrollStatus` in `scroll_capture.rs`. */
 interface ScrollStatus {
-  phase: 'scrolling' | 'paused' | 'saving';
+  phase: 'scrolling' | 'paused' | 'stuck' | 'manual' | 'manualLost' | 'saving';
   /** Height of the stitched image so far, in pixels. */
   height: number;
   width: number;
@@ -36,6 +36,18 @@ function show(status: ScrollStatus | null) {
     case 'paused':
       message.textContent = `Paused at ${size} · point at the area to go on`;
       buttons.replaceChildren(button('Stop', 'stop', true), button('Cancel', 'cancel'));
+      break;
+    case 'stuck':
+      message.textContent = 'This window did not scroll. Scroll it yourself?';
+      buttons.replaceChildren(button('Scroll by hand', 'manual', true), button('Save as is', 'stop'), button('Cancel', 'cancel'));
+      break;
+    case 'manual':
+      message.textContent = `Scroll down slowly… ${size} · Esc or Done to finish`;
+      buttons.replaceChildren(button('Done', 'stop', true), button('Cancel', 'cancel'));
+      break;
+    case 'manualLost':
+      message.textContent = `Too fast: scroll back up a little · ${size}`;
+      buttons.replaceChildren(button('Done', 'stop', true), button('Cancel', 'cancel'));
       break;
     case 'saving':
       message.textContent = `Saving ${size}…`;

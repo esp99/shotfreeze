@@ -22,6 +22,9 @@
 //!    presses Esc, clicks anywhere outside the control window, or presses Stop. What was
 //!    captured so far is saved like any other capture, and the after-capture action
 //!    runs. Cancel throws it away.
+//! 5. Some apps ignore wheel input sent by other apps. When nothing moves at all, the bar
+//!    offers to go on by hand: the user scrolls, the region is grabbed about ten times a
+//!    second, and the same stitcher appends what scrolled into view (`scroll_by_hand`).
 
 use crate::capture::DesktopRect;
 use crate::library::CaptureSource;
@@ -53,12 +56,14 @@ const MAX_START_TIME: Duration = Duration::from_millis(800);
 const STABLE_TIME: Duration = Duration::from_millis(200);
 /// Stop waiting after this long anyway (a blinking caret or an animation never settles).
 const MAX_SETTLE_TIME: Duration = Duration::from_millis(2000);
+/// How often the region is grabbed while the user scrolls by hand.
+const MANUAL_GRAB_INTERVAL: Duration = Duration::from_millis(100);
 /// How often the user's keys and mouse are checked while waiting.
 const INPUT_POLL_INTERVAL: Duration = Duration::from_millis(15);
 /// Time for the hidden overlays to disappear from the screen before the first grab.
 const OVERLAY_HIDE_DELAY: Duration = Duration::from_millis(300);
 /// Size of the control window in logical pixels (scaled with the monitor).
-const CONTROL_WIDTH: f64 = 440.0;
+const CONTROL_WIDTH: f64 = 560.0;
 const CONTROL_HEIGHT: f64 = 52.0;
 /// Gap between the region and the control window, in logical pixels.
 const CONTROL_GAP: f64 = 8.0;
@@ -82,6 +87,13 @@ pub enum Phase {
     Scrolling,
     /// The pointer is off the region, so scrolling waits.
     Paused,
+    /// Automatic scrolling made no progress; the bar asks what to do.
+    Stuck,
+    /// The user scrolls by hand while the region is grabbed.
+    Manual,
+    /// Manual scrolling went more than a screen between two grabs; the user should
+    /// scroll back up a little.
+    ManualLost,
     /// The capture is being saved.
     Saving,
 }
@@ -105,6 +117,8 @@ enum UserRequest {
     Stop = 1,
     /// Stop now and throw the capture away.
     Cancel = 2,
+    /// Go on with manual scrolling (offered when automatic scrolling is stuck).
+    ScrollByHand = 3,
 }
 
 /// Scrolling capture bookkeeping, registered with `app.manage`.
@@ -119,6 +133,7 @@ impl ScrollCaptureState {
         match self.request.swap(UserRequest::Nothing as u8, Ordering::SeqCst) {
             1 => UserRequest::Stop,
             2 => UserRequest::Cancel,
+            3 => UserRequest::ScrollByHand,
             _ => UserRequest::Nothing,
         }
     }
@@ -177,14 +192,79 @@ fn run_session(app: &AppHandle, target: &ScrollTarget) -> Result<Option<RgbaImag
     publish(app, Phase::Scrolling, region.width, stitcher.height());
     let mut watcher = UserWatcher::new(app, control_bounds);
 
-    match scroll_automatically(app, &monitor, target, &mut stitcher, &mut watcher)? {
+    let mut end = scroll_automatically(app, &monitor, target, &mut stitcher, &mut watcher)?;
+    if end == SessionEnd::NoProgress {
+        end = match ask_what_to_do_when_stuck(app, target, &stitcher) {
+            UserRequest::ScrollByHand => scroll_by_hand(app, &monitor, target, &mut stitcher, &mut watcher)?,
+            UserRequest::Stop => SessionEnd::Keep,
+            _ => SessionEnd::Discard,
+        };
+    }
+    match end {
         SessionEnd::Keep => Ok(Some(stitcher.finish())),
-        SessionEnd::Discard => Ok(None),
-        SessionEnd::NoProgress => Err(
-            "The window did not scroll. It may ignore scrolling sent by other apps; \
-             select the region again and try once more, or capture it in parts."
-                .to_string(),
-        ),
+        SessionEnd::Discard | SessionEnd::NoProgress => Ok(None),
+    }
+}
+
+/// Shows "did not scroll" in the bar and waits for its buttons: Scroll by hand, Save as
+/// is (`Stop`), or Cancel. Esc counts as Cancel, since nothing was scrolled yet.
+fn ask_what_to_do_when_stuck(app: &AppHandle, target: &ScrollTarget, stitcher: &ScrollStitcher) -> UserRequest {
+    publish(app, Phase::Stuck, target.region.width, stitcher.height());
+    let state = app.state::<ScrollCaptureState>();
+    input::forget_earlier_presses();
+    loop {
+        match state.take_request() {
+            UserRequest::Nothing => {}
+            request => return request,
+        }
+        if input::escape_pressed() {
+            return UserRequest::Cancel;
+        }
+        std::thread::sleep(INPUT_POLL_INTERVAL);
+    }
+}
+
+/// Manual fallback: the user scrolls, the region is grabbed every `MANUAL_GRAB_INTERVAL`,
+/// and each grab goes to the stitcher. Ends with Done (`Stop`) or Esc, which keep the
+/// image, or Cancel. Clicks do not end it, so the user can drag a scrollbar.
+fn scroll_by_hand(
+    app: &AppHandle,
+    monitor: &xcap::Monitor,
+    target: &ScrollTarget,
+    stitcher: &mut ScrollStitcher,
+    watcher: &mut UserWatcher,
+) -> Result<SessionEnd, String> {
+    watcher.clicks_stop = false;
+    let width = target.region.width;
+    publish(app, Phase::Manual, width, stitcher.height());
+    let mut lost = false;
+    loop {
+        if let Some(end) = watcher.wait(MANUAL_GRAB_INTERVAL) {
+            return Ok(end);
+        }
+        let outcome = stitcher.add_frame(grab(monitor, target)?);
+        if outcome != FrameOutcome::Unchanged {
+            eprintln!("Scrolling capture by hand: {outcome:?}");
+        }
+        match outcome {
+            FrameOutcome::Appended { .. } => {
+                lost = false;
+                publish(app, Phase::Manual, width, stitcher.height());
+            }
+            // Back on the last good frame after being lost.
+            FrameOutcome::Unchanged if lost => {
+                lost = false;
+                publish(app, Phase::Manual, width, stitcher.height());
+            }
+            // The frame does not fit onto the last good one: scrolled too fast. Say so
+            // once; it fits again when the user scrolls back up.
+            FrameOutcome::NoOverlap if !lost => {
+                lost = true;
+                publish(app, Phase::ManualLost, width, stitcher.height());
+            }
+            FrameOutcome::HeightLimitReached => return Ok(SessionEnd::Keep),
+            FrameOutcome::NoOverlap | FrameOutcome::Unchanged => {}
+        }
     }
 }
 
@@ -364,26 +444,34 @@ struct UserWatcher {
     app: AppHandle,
     /// Where the control window is; clicks there belong to its buttons.
     control_bounds: DesktopRect,
+    /// Whether a click outside the bar ends the capture (not while scrolling by hand).
+    clicks_stop: bool,
 }
 
 impl UserWatcher {
     fn new(app: &AppHandle, control_bounds: DesktopRect) -> Self {
         // Forget key presses and clicks from before the capture started.
         input::forget_earlier_presses();
-        UserWatcher { app: app.clone(), control_bounds }
+        UserWatcher { app: app.clone(), control_bounds, clicks_stop: true }
     }
 
     /// Returns how the capture should end if the user asked for that, else `None`.
     fn check(&mut self) -> Option<SessionEnd> {
         match self.app.state::<ScrollCaptureState>().take_request() {
-            UserRequest::Stop => return Some(SessionEnd::Keep),
+            UserRequest::Stop => {
+                eprintln!("Scrolling capture: Stop or Done pressed");
+                return Some(SessionEnd::Keep);
+            }
             UserRequest::Cancel => return Some(SessionEnd::Discard),
-            UserRequest::Nothing => {}
+            UserRequest::ScrollByHand | UserRequest::Nothing => {}
         }
         if input::escape_pressed() {
+            eprintln!("Scrolling capture: Esc pressed");
             return Some(SessionEnd::Keep);
         }
-        if input::mouse_button_pressed() {
+        // `&` (not `&&`) asks for the button state even when clicks do not stop, so a
+        // click made while scrolling by hand does not linger as "pressed since".
+        if input::mouse_button_pressed() & self.clicks_stop {
             let on_control = input::pointer_position().is_some_and(|(x, y)| contains(self.control_bounds, x, y));
             if !on_control {
                 eprintln!("Scrolling capture: click outside the control bar, stopping");
@@ -479,12 +567,13 @@ pub fn scroll_capture_status(app: AppHandle) -> Option<ScrollStatus> {
     *app.state::<ScrollCaptureState>().status.lock().unwrap()
 }
 
-/// Stop (keep what was captured) or cancel (throw it away).
+/// Stop (keep what was captured), cancel (throw it away), or switch to scrolling by hand.
 #[tauri::command]
 pub fn scroll_capture_request(app: AppHandle, action: String) {
     let request = match action.as_str() {
         "stop" => UserRequest::Stop,
         "cancel" => UserRequest::Cancel,
+        "manual" => UserRequest::ScrollByHand,
         _ => return,
     };
     app.state::<ScrollCaptureState>().request.store(request as u8, Ordering::SeqCst);
@@ -507,6 +596,11 @@ mod input {
     /// Sends wheel notches to the window under the pointer: negative scrolls down
     /// (towards the user), positive scrolls up.
     pub fn wheel(notches: i32) {
+        // Test aid: SNAPSHOT_MANAGER_SCROLL_TEST_NO_WHEEL=1 sends nothing, to act like an
+        // app that ignores synthetic wheel input (for checking the manual fallback).
+        if std::env::var_os("SNAPSHOT_MANAGER_SCROLL_TEST_NO_WHEEL").is_some() {
+            return;
+        }
         let input = INPUT {
             r#type: INPUT_MOUSE,
             Anonymous: INPUT_0 {
