@@ -8,6 +8,7 @@ mod hotkey;
 mod library;
 mod overlay;
 mod protocol;
+mod scroll_stitch;
 mod settings;
 mod tray;
 mod window_list;

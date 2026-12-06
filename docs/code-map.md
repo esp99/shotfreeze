@@ -6,6 +6,7 @@
 - `src-tauri/src/capture.rs` freezes every monitor with the `xcap` crate, crops selections from the frozen frames, and stitches rectangles that cross monitors (`compose`).
 - `src-tauri/src/window_list.rs` lists the windows on screen (and their controls) when a capture starts, through the Win32 API (`windows` crate).
 - `src-tauri/src/overlay.rs` runs a capture session. It creates one overlay window per monitor and reuses it, shows the overlays, saves the confirmed region, and then runs the after-capture action (copy and/or open the editor). The module comment describes the whole flow.
+- `src-tauri/src/scroll_stitch.rs` stitches the frames of a scrolling capture into one tall image (`ScrollStitcher`): finds how far the content moved between frames, keeps fixed headers and footers once, and reports the end of the content. Pure pixel logic with unit tests on made-up frames.
 - `src-tauri/src/protocol.rs` serves frozen frames, thumbnails, and originals to the pages at `http://snapshot.localhost/...`.
 - `src-tauri/src/editor.rs` opens one editor window per capture (`open_editor_window`, also used after a capture) and runs the tray's Quit (`quit_after_saving`: asks open editors to save, waits for their answer, then exits).
 - `src-tauri/src/export.rs` copies the edited PNG to the clipboard and saves exports through the save dialog. `copy_image_to_clipboard` is the one clipboard helper for every Copy.
