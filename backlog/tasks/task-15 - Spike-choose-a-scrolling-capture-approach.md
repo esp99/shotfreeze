@@ -1,11 +1,11 @@
 ---
 id: TASK-15
 title: 'Spike: choose a scrolling capture approach'
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-05T07:48:36Z'
-updated_date: '2026-12-06T09:14:45Z'
+updated_date: '2026-12-06T20:39:50Z'
 labels:
   - capture
 milestone: m-3
@@ -26,7 +26,7 @@ Content taller than the screen (long lists, dropdowns, documents) needs a captur
 <!-- AC:BEGIN -->
 - [x] #1 A short written comparison of approaches is saved as a Backlog decision
 - [x] #2 A prototype stitches a scrolling list in at least two different apps
-- [ ] #3 Follow-up implementation tasks are created
+- [x] #3 Follow-up implementation tasks are created
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -49,4 +49,12 @@ Proposed follow-ups (waiting for owner approval before creating, AC #3):
 2. Scrolling capture session: start from the overlay (region or window), adaptive wheel step, settle detection, Stop/Esc keeps what was captured, saves through the library and the after-capture action (covers TASK-16 AC1-3).
 3. Manual-scroll fallback mode using the same stitcher.
 4. Verify on a scaled monitor and on Explorer, Edge, Chrome, VS Code.
+
+Owner approved the follow-ups on 2026-12-06; created as TASK-16.1 to TASK-16.4.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+decision-1 picks automatic wheel scrolling with overlap stitching and a manual fallback. Prototype src-tauri/examples/scroll_stitch.rs stitched Notepad and Edge (sticky header kept once). Follow-ups: TASK-16.1 to TASK-16.4.
+<!-- SECTION:FINAL_SUMMARY:END -->

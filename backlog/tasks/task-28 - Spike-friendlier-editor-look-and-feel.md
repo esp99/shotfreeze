@@ -1,11 +1,11 @@
 ---
 id: TASK-28
 title: 'Spike: friendlier editor look and feel'
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-05T21:21:01Z'
-updated_date: '2026-12-06T09:10:48Z'
+updated_date: '2026-12-06T20:39:49Z'
 labels:
   - editor
 milestone: m-2
@@ -34,7 +34,7 @@ The editor tools work (TASK-9 to TASK-14), but the owner finds the toolbar UI pl
 - [x] #1 Two or three distinct HTML prototypes of the editor UI, viewable in a browser, each showing the toolbar, the canvas area, and the properties of a selected rectangle, arrow and text box
 - [x] #2 Each prototype shows how to set outline colour, fill colour, fill on or off with transparency, line width, and quick style presets for the selected object
 - [x] #3 A short comparison of the prototypes (strengths, effort, impact on edits.json and the style model) is recorded in the task
-- [ ] #4 The owner picks a direction, and follow-up implementation tasks with acceptance criteria are created in the backlog
+- [x] #4 The owner picks a direction, and follow-up implementation tasks with acceptance criteria are created in the backlog
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -57,4 +57,12 @@ Comparison:
 Style model impact (all three): Style gets fillColor (fill on when set) + fillOpacity; color stays the outline; width 0 = no outline for closed shapes and labels; text/callout get textColor and bubble fill; arrows get heads (end/both/none). Old fill:true reads as fillColor=color, opacity 1, so edits.json can stay version 1 with optional fields. settings.json: one default style per tool plus saved quick styles. render.ts/export.ts draw the new fields; toolbar + updateControls are replaced.
 My recommendation: A, possibly with C's style previews as its Quick styles section (A already shows them); B's floating bar could come later as a shortcut.
 Waiting for the owner's pick (AC #4).
+
+Owner picked A on 2026-12-06. Follow-ups: TASK-32 (style model), TASK-33 (tool rail + inspector), TASK-34 (quick styles, per-tool style).
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Three static prototypes in prototypes/editor-look/ (A inspector panel, B floating bar, C style gallery) with a comparison. The owner chose A. Implementation is split into TASK-32, TASK-33 and TASK-34.
+<!-- SECTION:FINAL_SUMMARY:END -->
