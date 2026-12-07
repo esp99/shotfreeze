@@ -141,6 +141,19 @@ select {
   font-variant-numeric: tabular-nums;
 }
 
+/* Status bar items keep their full width, except the pan and zoom help, which gives way
+   (cut off with "…") when the window is too narrow for everything. */
+#statusbar > * {
+  flex-shrink: 0;
+}
+
+#statusbar > #view-help {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 #crop-hint {
   color: #0969da;
 }
@@ -451,6 +464,23 @@ body.inspector-hidden #inspector {
 /* Narrow windows: drop the long hint first. */
 @media (max-width: 900px) {
   .narrow-hide {
+    display: none;
+  }
+}
+
+/* In a narrow window the crop hint and the capture details do not both fit beside the
+   zoom buttons, so the details step aside while the Crop tool is open (TASK-27). The
+   status bar keeps its height either way, so the image does not move. */
+@media (max-width: 720px) {
+  #statusbar:has(#crop-hint:not([hidden])) #capture-details {
+    display: none;
+  }
+}
+
+/* Near the editor's minimum width even the hint alone pushes the zoom buttons out, so
+   it shortens to "Enter applies · Esc cancels". */
+@media (max-width: 560px) {
+  .tight-hide {
     display: none;
   }
 }
