@@ -123,19 +123,13 @@ function drawArrowHead(context: CanvasRenderingContext2D, head: Point[]): void {
 
 /**
  * Fills the current path (at the fill's opacity) and then strokes it, so the outline sits
- * over the fill. Either can be missing. `shadow` gives an opaque fill a soft drop shadow
- * (callouts and steps); a see-through fill gets none, as the shadow would show through.
+ * over the fill. Either can be missing.
  */
-function fillAndStroke(context: CanvasRenderingContext2D, paint: Paint, shadow?: Shadow): void {
+function fillAndStroke(context: CanvasRenderingContext2D, paint: Paint): void {
   if (paint.fill) {
     context.save();
     context.fillStyle = paint.fill.color;
     context.globalAlpha = paint.fill.opacity;
-    if (shadow && paint.fill.opacity === 1) {
-      context.shadowColor = 'rgba(0, 0, 0, 0.3)';
-      context.shadowBlur = shadow.blur;
-      context.shadowOffsetY = shadow.offsetY;
-    }
     // With the default 'nonzero' rule, overlapping parts of one path (a callout's bubble
     // and tail) are filled once when both are traced in the same direction.
     context.fill('nonzero');
@@ -152,6 +146,53 @@ function fillAndStroke(context: CanvasRenderingContext2D, paint: Paint, shadow?:
 interface Shadow {
   blur: number;
   offsetY: number;
+}
+
+/**
+ * Draws the drop shadow of a shape (callouts and steps) under where its fill will go.
+ * Only an opaque fill gets one; through a see-through fill the shadow would show.
+ *
+ * The canvas's own `shadowBlur` is not used on the target directly (TASK-35): the browser
+ * blurs differently on the GPU-backed editor canvas than on the export canvas, and even
+ * at different positions on the same canvas, so Copy and Export did not match the
+ * editor. It also ignores the zoom. Instead the shadow is drawn once, in image pixels,
+ * on a small CPU-backed canvas aligned to whole image pixels, and that patch is drawn
+ * onto the target like an image: the same pixels in the editor and in the export, scaled
+ * with the zoom like everything else.
+ *
+ * `area` is the shape's extent in image pixels; `trace` adds the shape to a path.
+ */
+function drawShadow(
+  context: CanvasRenderingContext2D,
+  paint: Paint,
+  shadow: Shadow,
+  area: Box,
+  trace: (path: CanvasPath) => void,
+): void {
+  if (!paint.fill || paint.fill.opacity !== 1 || typeof OffscreenCanvas !== 'function') return;
+  // The blur fades out within about 1.5 × shadowBlur (three standard deviations).
+  const margin = Math.ceil(shadow.blur * 1.5 + Math.abs(shadow.offsetY)) + 1;
+  const left = Math.floor(area.x) - margin;
+  const top = Math.floor(area.y) - margin;
+  const width = Math.ceil(area.x + area.width) + margin - left;
+  const height = Math.ceil(area.y + area.height) + margin - top;
+  const patch = new OffscreenCanvas(width, height);
+  // `willReadFrequently` keeps this canvas on the CPU, whose blur gives the same result
+  // wherever and whenever it runs.
+  const patchContext = patch.getContext('2d', { willReadFrequently: true });
+  if (!patchContext) return;
+  // Trace the shape one patch width to the left, outside the patch, and shift only its
+  // shadow back in: the patch then holds the shadow alone, without the shape.
+  patchContext.translate(-left - width, -top);
+  patchContext.shadowColor = 'rgba(0, 0, 0, 0.3)';
+  patchContext.shadowBlur = shadow.blur;
+  patchContext.shadowOffsetX = width;
+  patchContext.shadowOffsetY = shadow.offsetY;
+  patchContext.fillStyle = '#000';
+  patchContext.beginPath();
+  trace(patchContext);
+  patchContext.fill('nonzero');
+  context.drawImage(patch, left, top);
 }
 
 /**
@@ -313,20 +354,21 @@ function drawCallout(context: CanvasRenderingContext2D, annotation: CalloutAnnot
   const tail = clockwise(calloutTail(annotation));
   // Bubble and tail in one path, filled once, so the shadow is not drawn twice where they
   // overlap (roundRect goes clockwise, and so does the tail; see `fillAndStroke`).
+  const shadow = { blur: annotation.fontSize * 0.3, offsetY: annotation.fontSize * 0.08 };
+  drawShadow(context, paint, shadow, labelBounds(annotation), (target) => traceBubble(target, box, radius, tail));
   context.beginPath();
   traceBubble(context, box, radius, tail);
-  const shadow = { blur: annotation.fontSize * 0.3, offsetY: annotation.fontSize * 0.08 };
-  fillAndStroke(context, { ...paint, outline: null }, shadow);
+  fillAndStroke(context, { ...paint, outline: null });
   if (paint.outline) strokeCalloutOutline(context, annotation, box, radius, tail, paint.outline);
   drawText(context, annotation, paint.textColor);
 }
 
-function traceBubble(context: CanvasRenderingContext2D, box: Box, radius: number, tail: [Point, Point, Point]): void {
+function traceBubble(context: CanvasPath, box: Box, radius: number, tail: [Point, Point, Point]): void {
   context.roundRect(box.x, box.y, box.width, box.height, radius);
   traceTriangle(context, tail);
 }
 
-function traceTriangle(context: CanvasRenderingContext2D, [a, b, c]: [Point, Point, Point]): void {
+function traceTriangle(context: CanvasPath, [a, b, c]: [Point, Point, Point]): void {
   context.moveTo(a.x, a.y);
   context.lineTo(b.x, b.y);
   context.lineTo(c.x, c.y);
@@ -381,9 +423,12 @@ function clockwise([a, b, c]: [Point, Point, Point]): [Point, Point, Point] {
 /** A circle with its fill and outline (before TASK-32 always a thin white ring), and its number. */
 function drawStep(context: CanvasRenderingContext2D, annotation: StepAnnotation, paint: Paint, stepNumber: number): void {
   const radius = stepRadius(annotation.fontSize);
+  const traceCircle = (path: CanvasPath) => path.arc(annotation.x, annotation.y, radius, 0, Math.PI * 2);
+  const area = { x: annotation.x - radius, y: annotation.y - radius, width: radius * 2, height: radius * 2 };
+  drawShadow(context, paint, { blur: annotation.fontSize * 0.3, offsetY: 0 }, area, traceCircle);
   context.beginPath();
-  context.arc(annotation.x, annotation.y, radius, 0, Math.PI * 2);
-  fillAndStroke(context, paint, { blur: annotation.fontSize * 0.3, offsetY: 0 });
+  traceCircle(context);
+  fillAndStroke(context, paint);
 
   const label = String(stepNumber);
   context.font = labelFont(annotation.fontSize, STEP_FONT_WEIGHT);

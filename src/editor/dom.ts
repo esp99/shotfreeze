@@ -11,7 +11,11 @@ export const ui = {
   errorMessage: element<HTMLParagraphElement>('#editor-error'),
   stage: element<HTMLDivElement>('#stage'),
   canvas,
-  context: canvas.getContext('2d')!,
+  // `willReadFrequently` keeps the canvas on the CPU, like the export canvas (export.ts).
+  // The browser's GPU drawing antialiases edges and blurs shadows differently, so with
+  // a GPU canvas Copy and Export did not match the editor at 100% (TASK-35). Drawing a
+  // frame on the CPU takes a few milliseconds even for a 4K capture.
+  context: canvas.getContext('2d', { willReadFrequently: true })!,
   toolButtons: [...document.querySelectorAll<HTMLButtonElement>('button.tool')],
   /** The inspector panel (inspector.ts). */
   inspector: {

@@ -70,7 +70,8 @@ export function renderEditedImage(
   const canvas = document.createElement('canvas');
   canvas.width = area.width;
   canvas.height = area.height;
-  const context = canvas.getContext('2d');
+  // On the CPU, like the editor canvas (dom.ts), so both draw exactly the same pixels.
+  const context = canvas.getContext('2d', { willReadFrequently: true });
   if (!context) throw new Error('Could not create a canvas to export into');
   // Shift image space so the crop's top-left corner lands on the canvas's (0, 0); the
   // canvas itself clips everything outside the crop.
