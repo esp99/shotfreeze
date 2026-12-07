@@ -9,15 +9,20 @@
 //! 2. A small control window (label `scroll-control`, page `src/scroll-control.ts`)
 //!    appears next to the region and shows the height captured so far. It is excluded
 //!    from screen capture, so it never ends up in the image even when it sits on top.
-//! 3. The pointer is moved to the middle of the region, because Windows sends wheel
-//!    input to the window under the pointer. Each step sends a few wheel notches down,
-//!    waits until the screen stops changing (smooth scrolling animates), grabs the
-//!    region, and gives the frame to the stitcher. The first step is one notch, which
-//!    shows how many pixels a notch scrolls; later steps scroll about half of the
-//!    scrolling band, so consecutive frames keep overlapping.
-//!    While the user moves the pointer off the region, scrolling pauses, because the
-//!    wheel would scroll whatever is under the pointer; it continues when the pointer
-//!    comes back.
+//! 3. Windows sends wheel input to the window under the pointer, so for each step the
+//!    pointer goes to the middle of the region, gets a few wheel notches down, and then
+//!    goes back to a parking spot on the control window. Parked there, it does not
+//!    hover the content: apps such as Explorer highlight the row under the pointer or
+//!    show a tooltip, and that highlight, which stays put while the content moves,
+//!    would stop the frames from matching. The step then waits until the screen stops
+//!    changing (smooth scrolling animates), grabs the region, and gives the frame to the
+//!    stitcher. The first step is one notch, which shows how many pixels a notch
+//!    scrolls; later steps scroll about half of the scrolling band, so consecutive
+//!    frames keep overlapping.
+//!    While the user moves the pointer off the region (and off the parking spot),
+//!    scrolling pauses, because the wheel would scroll whatever is under the pointer; it
+//!    continues when the pointer comes back onto the region. If the user leaves the
+//!    pointer on the region, the wheel is sent there and the pointer is not moved.
 //! 4. It stops at the end of the content or at the height limit, or when the user
 //!    presses Esc, clicks anywhere outside the control window, or presses Stop. What was
 //!    captured so far is saved like any other capture, and the after-capture action
@@ -62,6 +67,11 @@ const MANUAL_GRAB_INTERVAL: Duration = Duration::from_millis(100);
 const INPUT_POLL_INTERVAL: Duration = Duration::from_millis(15);
 /// Time for the hidden overlays to disappear from the screen before the first grab.
 const OVERLAY_HIDE_DELAY: Duration = Duration::from_millis(300);
+/// Time for Windows to deliver a wheel step to the window under the pointer before the
+/// pointer moves back to its parking spot.
+const WHEEL_DELIVERY_TIME: Duration = Duration::from_millis(60);
+/// Time for an app to drop its hover highlight once the pointer has left the region.
+const HOVER_FADE_TIME: Duration = Duration::from_millis(400);
 /// Size of the control window in logical pixels (scaled with the monitor).
 const CONTROL_WIDTH: f64 = 560.0;
 const CONTROL_HEIGHT: f64 = 52.0;
@@ -184,15 +194,16 @@ fn run_session(app: &AppHandle, target: &ScrollTarget) -> Result<Option<RgbaImag
     std::thread::sleep(OVERLAY_HIDE_DELAY);
 
     let region = target.region;
-    input::move_pointer(region.x + region.width as i32 / 2, region.y + region.height as i32 / 2);
-    std::thread::sleep(Duration::from_millis(100));
+    let parking = parking_spot(control_bounds, target.monitor_scale);
+    input::move_pointer(parking.0, parking.1);
+    std::thread::sleep(HOVER_FADE_TIME);
 
     let first = grab(&monitor, target)?;
     let mut stitcher = ScrollStitcher::new(first, MAX_STITCHED_HEIGHT);
     publish(app, Phase::Scrolling, region.width, stitcher.height());
     let mut watcher = UserWatcher::new(app, control_bounds);
 
-    let mut end = scroll_automatically(app, &monitor, target, &mut stitcher, &mut watcher)?;
+    let mut end = scroll_automatically(app, &monitor, target, parking, &mut stitcher, &mut watcher)?;
     if end == SessionEnd::NoProgress {
         end = match ask_what_to_do_when_stuck(app, target, &stitcher) {
             UserRequest::ScrollByHand => scroll_by_hand(app, &monitor, target, &mut stitcher, &mut watcher)?,
@@ -273,6 +284,7 @@ fn scroll_automatically(
     app: &AppHandle,
     monitor: &xcap::Monitor,
     target: &ScrollTarget,
+    parking: (i32, i32),
     stitcher: &mut ScrollStitcher,
     watcher: &mut UserWatcher,
 ) -> Result<SessionEnd, String> {
@@ -284,10 +296,10 @@ fn scroll_automatically(
     // The last settled frame, to tell when the next one starts to move.
     let mut before = grab(monitor, target)?;
     for _ in 0..MAX_STEPS {
-        if let Some(end) = wait_for_pointer_on_region(app, target, stitcher, watcher) {
+        if let Some(end) = wait_for_pointer_on_region(app, target, parking, stitcher, watcher) {
             return Ok(end);
         }
-        input::wheel(-(notches as i32));
+        scroll_region(target, parking, -(notches as i32));
         let frame = match grab_when_settled(monitor, target, watcher, &before)? {
             Ok(frame) => frame,
             Err(end) => return Ok(end),
@@ -317,7 +329,7 @@ fn scroll_automatically(
             }
             FrameOutcome::NoOverlap if notches > 1 => {
                 // Scrolled too far: go back up and try again with a smaller step.
-                input::wheel(notches as i32);
+                scroll_region(target, parking, notches as i32);
                 match grab_when_settled(monitor, target, watcher, &frame)? {
                     Ok(back) => before = back,
                     Err(end) => return Ok(end),
@@ -341,6 +353,7 @@ fn scroll_automatically(
 fn wait_for_pointer_on_region(
     app: &AppHandle,
     target: &ScrollTarget,
+    parking: (i32, i32),
     stitcher: &ScrollStitcher,
     watcher: &mut UserWatcher,
 ) -> Option<SessionEnd> {
@@ -349,7 +362,9 @@ fn wait_for_pointer_on_region(
         if let Some(end) = watcher.check() {
             return Some(end);
         }
-        let on_region = input::pointer_position().is_none_or(|(x, y)| contains(target.region, x, y));
+        // The parking spot counts as on the region: the app put the pointer there.
+        let on_region = input::pointer_position()
+            .is_none_or(|(x, y)| (x, y) == parking || contains(target.region, x, y));
         if on_region {
             if paused {
                 publish(app, Phase::Scrolling, target.region.width, stitcher.height());
@@ -364,6 +379,31 @@ fn wait_for_pointer_on_region(
             return Some(end);
         }
     }
+}
+
+/// Where the pointer waits between wheel steps: inside the control window, near its left
+/// edge, where there are no buttons. The control window is excluded from capture, and
+/// a pointer over it does not hover the content being captured.
+fn parking_spot(control_bounds: DesktopRect, scale: f64) -> (i32, i32) {
+    let inset = (4.0 * scale).round() as i32;
+    (control_bounds.x + inset, control_bounds.y + control_bounds.height as i32 / 2)
+}
+
+/// Sends wheel notches to the region (negative scrolls down). When the pointer is parked,
+/// it moves to the middle of the region for the wheel and back to the parking spot
+/// afterwards. When the user has put it on the region, the wheel goes there and the
+/// pointer stays where the user left it.
+fn scroll_region(target: &ScrollTarget, parking: (i32, i32), notches: i32) {
+    let parked = input::pointer_position().is_none_or(|position| position == parking);
+    if !parked {
+        input::wheel(notches);
+        return;
+    }
+    let region = target.region;
+    input::move_pointer(region.x + region.width as i32 / 2, region.y + region.height as i32 / 2);
+    input::wheel(notches);
+    std::thread::sleep(WHEEL_DELIVERY_TIME);
+    input::move_pointer(parking.0, parking.1);
 }
 
 fn contains(rect: DesktopRect, x: i32, y: i32) -> bool {

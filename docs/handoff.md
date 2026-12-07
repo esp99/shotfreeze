@@ -1,21 +1,16 @@
 ﻿# Handoff
 
-- Done: TASK-4 to TASK-14, TASK-19, TASK-23, TASK-24, TASK-26, TASK-29. Milestone m-1 (capture) and the editor tools in m-2 are verified live.
+- Done: TASK-4 to TASK-14, TASK-16 (scrolling capture, all subtasks), TASK-19, TASK-23, TASK-24, TASK-26, TASK-29 to TASK-34. Milestone m-1 (capture) and the editor tools in m-2 are verified live.
 - Verified on Windows 11 in `tauri dev` with DISPLAY1 (left, at -1920,0) at 150% and DISPLAY4 (primary, at 0,0) at 100%: region, monitor, window and control captures on the scaled monitor match a GDI grab pixel for pixel; the all-monitors capture stitches correctly. The owner checked the overlay on the scaled monitor by eye (sharp; size label, handles and loupe line up).
 - Editor checks ran through the DevTools protocol (`.operator\live-editor-*.mjs`, not committed): every tool drawn and edited, crop, close and reopen, Copy and Export. At 100% the editor, the clipboard image and the exported PNG are identical, also on the 150% monitor after fixing the canvas sizing there (the buffer had one row too many, so the browser blurred it slightly).
-- Session 2026-12-06 evening (coordinator plus two worktree agents, merged into main):
-  - Owner answers: no copy by default, open the editor instead (TASK-30); TASK-28 â†’ prototype A; TASK-15 follow-ups approved (TASK-16.1â€“16.4).
-  - TASK-30: `AfterCapture::Edit` is the default. The owner's settings.json was switched from copy to edit.
-  - TASK-31: library right-click menu with Copy file path (original PNG). The `snapshot.localhost` URLs are in-app only.
-  - TASK-32â€“34: editor tool rail + style panel (outline, fill + opacity, text colour, arrow heads), quick styles, per-tool styles (`toolStyles`, `quickStyles` in settings.json).
-  - TASK-16.1â€“16.3: scrolling capture (S in the overlay), stitcher with tests, manual-scroll fallback. Checked live with Notepad and Edge on the 100% monitor only.
-  - New TASK-35: step/callout shadow differs between editor and Copy (320 px at 100%), probably older.
+- Session 2026-12-07: TASK-16.4 verified scrolling capture on both monitors with Explorer, Edge, Chrome and VS Code. Explorer failed until the pointer stopped hovering the content: it now parks on the control bar between wheel steps (`scroll_region` in `scroll_capture.rs`). Release rebuilt with this.
+  - Scroll test helpers: `.operator\scroll\scroll-run.mjs <x> <y> <w> <h>` (desktop px; capture_now + overlay_scroll_capture over CDP), `place-window.ps1` (run twice when a window changes monitor: the DPI change resizes it), `sheet.py` (contact sheet of a tall capture for checking continuity). Keep test windows clear of the taskbar and other windows.
 - Owner checks for the next session:
-  1. Restart the installed app (it predates these changes; `npm.cmd run tauri build` for a new release exe).
+  1. Restart the installed app from the new release exe.
   2. The new editor layout, callout outlines, and the default fill when switching fill on.
-  3. TASK-16.4: S in the overlay on the 150% monitor with VS Code, Explorer and Chrome. Known: window captures show bits of the scrollbar; recovery after "Too fast" not seen live; one early Cancel saved instead (not reproduced).
+  3. Scrolling capture by hand (S, then the pointer now jumps to the bar between steps). Known: window captures show bits of the scrollbar; recovery after "Too fast" not seen live.
 - Testing next to the installed app (it was running all session and must not be quit): set `SNAPSHOT_MANAGER_ALLOW_SECOND_INSTANCE=1` (skips single-instance and the hotkey pop-up), `WEBVIEW2_USER_DATA_FOLDER=<own folder under .operator>` (else WebView2 fails with 0x8007139F), and `SNAPSHOT_MANAGER_LIBRARY`. Print Screen stays with the installed app: start captures with `invoke('capture_now')` over CDP. settings.json is shared: restore what tests change. Agents share `.operator\live-app.lock` (mkdir) so one live app runs at a time. In Git Bash put `$HOME/.cargo/bin` on PATH.
-- Next: TASK-16.4, TASK-35, TASK-27 (crop jump; check it with the new layout), TASK-25, TASK-22.
+- Next: TASK-35, TASK-27 (crop jump; check it with the new layout), TASK-25, TASK-22.
 - Pre-existing: at 100% the copied or exported image differs from the on-screen editor in about 5 pixels, by one colour level, along an arrow's antialiased edge (same in the old code).
 - Other helpers in `.operator\` (not committed): `set-after-capture.ps1` (changes the Settings option through UI Automation), `tray-quit.ps1` (Quit from the tray menu), `open-capture.mjs`, `type-unfinished.mjs`, `live-undo-zoom.mjs`, `proto-shots.mjs` (prototype screenshots in headless Edge), `scroll\` (TASK-15 test content).
 - `src-tauri\target\release\snapshot-manager.exe` is only as current as the last `npm.cmd run tauri build`; use `tauri dev` to test current code.
