@@ -1,6 +1,6 @@
-﻿# Handoff
+# Handoff
 
-- Done: TASK-4 to TASK-14, TASK-16 (scrolling capture, all subtasks), TASK-19, TASK-23, TASK-24, TASK-26, TASK-27, TASK-29 to TASK-35. Milestone m-1 (capture) and the editor tools in m-2 are verified live.
+- Done: TASK-4 to TASK-14, TASK-16 (scrolling capture, all subtasks), TASK-19, TASK-20, TASK-22 to TASK-27, TASK-29 to TASK-35. Milestone m-1 (capture) and the editor tools in m-2 are verified live.
 - Verified on Windows 11 in `tauri dev` with DISPLAY1 (left, at -1920,0) at 150% and DISPLAY4 (primary, at 0,0) at 100%: region, monitor, window and control captures on the scaled monitor match a GDI grab pixel for pixel; the all-monitors capture stitches correctly. The owner checked the overlay on the scaled monitor by eye (sharp; size label, handles and loupe line up).
 - Editor checks ran through the DevTools protocol (`.operator\live-editor-*.mjs`, not committed): every tool drawn and edited, crop, close and reopen, Copy and Export. At 100% the editor, the clipboard image and the exported PNG are identical, also on the 150% monitor after fixing the canvas sizing there (the buffer had one row too many, so the browser blurred it slightly).
 - Session 2026-12-07: TASK-16.4 verified scrolling capture on both monitors with Explorer, Edge, Chrome and VS Code. Explorer failed until the pointer stopped hovering the content: it now parks on the control bar between wheel steps (`scroll_region` in `scroll_capture.rs`). Release rebuilt with this.
@@ -10,7 +10,12 @@
   2. The new editor layout, callout outlines, and the default fill when switching fill on. Step and callout shadows when zoomed in (they now scale with the image) and editor smoothness on a large capture (the canvas now draws on the CPU).
   3. Scrolling capture by hand (S, then the pointer now jumps to the bar between steps). Known: window captures show bits of the scrollbar; recovery after "Too fast" not seen live.
 - Testing next to the installed app (it was running all session and must not be quit): set `SNAPSHOT_MANAGER_ALLOW_SECOND_INSTANCE=1` (skips single-instance and the hotkey pop-up), `WEBVIEW2_USER_DATA_FOLDER=<own folder under .operator>` (else WebView2 fails with 0x8007139F), and `SNAPSHOT_MANAGER_LIBRARY`. Print Screen stays with the installed app: start captures with `invoke('capture_now')` over CDP. settings.json is shared: restore what tests change. Agents share `.operator\live-app.lock` (mkdir) so one live app runs at a time. In Git Bash put `$HOME/.cargo/bin` on PATH.
-- Next: TASK-25, TASK-22.
+- Session 2026-12-15 (run unattended, sub-agents in worktrees, all merged):
+  - TASK-25 multi-select and nudging, TASK-22 edited thumbnails, TASK-20 capture options panel with delay: Done, checked live over CDP. Owner to review the behaviour choices in their final summaries (Select-drag on empty canvas now draws a marquee instead of panning; hotkey during a countdown captures at once; Esc does not cancel a countdown).
+  - TASK-21 cross-monitor region: merged, left In Progress. Both monitors were at 100% that day (not 150%), so AC #2 needs `capture-test.ps1` across the seam with DISPLAY1 at 150%.
+  - TASK-18 video: decision-2 (proposed), prototype in `prototypes/video-recording`, subtasks 18.1-18.5, DRAFT-1 (microphone) and DRAFT-2 (GIF). Waits for the owner to agree the requirements in its notes.
+  - TASK-17 Chrome extension: decision-3 (proposed), prototype in `prototypes/chrome-full-page`, follow-ups TASK-36 to TASK-38 and DRAFT-3. Waits for the owner's answers in its notes.
+- Next: owner answers on TASK-18 and TASK-17, then TASK-18.1. The release exe is older than these merges: rebuild before the owner checks.
 - TASK-35 (2026-12-07): the editor and export canvases draw on the CPU (`willReadFrequently`), because the GPU canvas antialiased and blurred differently; editor, Copy and Export are now identical at 100% on both monitors. Step and callout shadows now scale with zoom. Helpers: `.operator\shadow-compare.mjs`, `copy-compare.mjs`, `crop-hint-check.mjs`.
 - Other helpers in `.operator\` (not committed): `set-after-capture.ps1` (changes the Settings option through UI Automation), `tray-quit.ps1` (Quit from the tray menu), `open-capture.mjs`, `type-unfinished.mjs`, `live-undo-zoom.mjs`, `proto-shots.mjs` (prototype screenshots in headless Edge), `scroll\` (TASK-15 test content).
 - `src-tauri\target\release\snapshot-manager.exe` is only as current as the last `npm.cmd run tauri build`; use `tauri dev` to test current code.
