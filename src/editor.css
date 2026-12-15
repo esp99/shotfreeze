@@ -519,3 +519,16 @@ body.inspector-hidden #inspector {
   color: transparent;
   background: rgba(9, 105, 218, 0.35);
 }
+
+/* Some of the selected annotations filled, some not (TASK-25). */
+.switch:indeterminate {
+  background: #7aa7dc;
+}
+
+.switch:indeterminate::after {
+  left: 10px;
+}
+
+#save-quick-style[hidden] {
+  display: none;
+}

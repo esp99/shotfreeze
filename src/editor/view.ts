@@ -3,9 +3,9 @@ import { cropHandlePositions, fullImageBox } from './crop.ts';
 import { ui } from './dom.ts';
 import { annotationBounds, handlePositions } from './geometry.ts';
 import * as labelTools from './label-tools.ts';
-import { type Annotation, type Box, type Point, isBoxAnnotation } from './model.ts';
+import { type Annotation, type Box, type Point, isBoxAnnotation, normalizeBox } from './model.ts';
 import { drawAnnotations } from './render.ts';
-import { HANDLE_SIZE, appliedCrop, currentDocument, focusRegion, pixelRatio, selectedAnnotation, state } from './state.ts';
+import { HANDLE_SIZE, appliedCrop, currentDocument, focusRegion, pixelRatio, selectedAnnotations, state } from './state.ts';
 import { placeTextField } from './text-editing.ts';
 import {
   type Size,
@@ -100,36 +100,62 @@ function render() {
   // Selection outline, handles, and the crop frame are drawn in CSS pixels so they keep
   // their size at any zoom.
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
-  const selected = selectedAnnotation();
-  if (selected) drawSelection(selected);
+  const selected = selectedAnnotations();
+  for (const annotation of selected) drawSelection(annotation, selected.length === 1);
+  if (state.gesture?.kind === 'marquee') drawMarquee(state.gesture.start, state.gesture.end);
   placeTextField();
   if (state.tool === 'crop' && state.cropEdit) drawCropFrame(state.cropEdit);
 
   ui.zoomLabel.textContent = `${Math.round(zoomLevel(viewport, ratio) * 100)}%`;
 }
 
-function drawSelection(annotation: Annotation) {
+/** Space between a line or arrow and its outline in a group, in CSS pixels. */
+const GROUP_OUTLINE_GAP = 4;
+
+/** Marks a selected annotation. Handles are only shown when it is the only one; in a group
+ * a line or arrow, which otherwise shows just its handles, gets an outline instead. */
+function drawSelection(annotation: Annotation, withHandles: boolean) {
   const { viewport } = state;
   context.save();
   context.lineWidth = 1;
   // Labels are outlined by their box (a callout's bubble, without the tail).
-  const outline = labelTools.selectionOutline(annotation) ?? (isBoxAnnotation(annotation) ? annotationBounds(annotation) : null);
+  const outline = labelTools.selectionOutline(annotation) ?? (isBoxAnnotation(annotation) || !withHandles ? annotationBounds(annotation) : null);
   if (outline) {
     const bounds = outline;
     const topLeft = imageToScreen(viewport, bounds);
     const bottomRight = imageToScreen(viewport, { x: bounds.x + bounds.width, y: bounds.y + bounds.height });
+    if ('start' in annotation) {
+      topLeft.x -= GROUP_OUTLINE_GAP;
+      topLeft.y -= GROUP_OUTLINE_GAP;
+      bottomRight.x += GROUP_OUTLINE_GAP;
+      bottomRight.y += GROUP_OUTLINE_GAP;
+    }
     context.setLineDash([4, 3]);
     context.strokeStyle = '#0969da';
     context.strokeRect(topLeft.x, topLeft.y, bottomRight.x - topLeft.x, bottomRight.y - topLeft.y);
     context.setLineDash([]);
   }
-  for (const { point } of handlePositions(annotation)) {
+  for (const { point } of withHandles ? handlePositions(annotation) : []) {
     const { x, y } = imageToScreen(viewport, point);
     context.fillStyle = '#fff';
     context.strokeStyle = '#0969da';
     context.fillRect(x - HANDLE_SIZE / 2, y - HANDLE_SIZE / 2, HANDLE_SIZE, HANDLE_SIZE);
     context.strokeRect(x - HANDLE_SIZE / 2 + 0.5, y - HANDLE_SIZE / 2 + 0.5, HANDLE_SIZE - 1, HANDLE_SIZE - 1);
   }
+  context.restore();
+}
+
+/** The rectangle being dragged out to select annotations (corners in image pixels). */
+function drawMarquee(start: Point, end: Point) {
+  const from = imageToScreen(state.viewport, start);
+  const to = imageToScreen(state.viewport, end);
+  const box = normalizeBox({ x: from.x, y: from.y, width: to.x - from.x, height: to.y - from.y });
+  context.save();
+  context.fillStyle = 'rgba(9, 105, 218, 0.12)';
+  context.strokeStyle = '#0969da';
+  context.lineWidth = 1;
+  context.fillRect(box.x, box.y, box.width, box.height);
+  context.strokeRect(box.x, box.y, box.width, box.height);
   context.restore();
 }
 

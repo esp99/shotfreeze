@@ -28,7 +28,7 @@ const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 const CAPTURE_ID_HEADER: &str = "capture-id";
 
 /// Returns the PNG bytes sent as the raw body of the call.
-fn png_body<'a>(request: &'a Request<'_>) -> Result<&'a [u8], String> {
+pub fn png_body<'a>(request: &'a Request<'_>) -> Result<&'a [u8], String> {
     match request.body() {
         InvokeBody::Raw(bytes) if bytes.starts_with(&PNG_SIGNATURE) => Ok(bytes),
         InvokeBody::Raw(_) => Err("The image to export is not a PNG".into()),

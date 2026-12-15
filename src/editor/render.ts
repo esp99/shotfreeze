@@ -295,8 +295,11 @@ function forgetRemovedPatches(source: CanvasImageSource, annotations: readonly A
 
 /** Pixel size of any image the canvas can draw, or null if it cannot be told. */
 function sourceSize(source: CanvasImageSource): { width: number; height: number } | null {
-  if (source instanceof HTMLImageElement) return { width: source.naturalWidth, height: source.naturalHeight };
-  if (source instanceof HTMLVideoElement) return { width: source.videoWidth, height: source.videoHeight };
+  // Web workers (the library's thumbnail worker) have no HTML elements at all.
+  if (typeof HTMLImageElement !== 'undefined' && source instanceof HTMLImageElement) {
+    return { width: source.naturalWidth, height: source.naturalHeight };
+  }
+  if (typeof HTMLVideoElement !== 'undefined' && source instanceof HTMLVideoElement) return { width: source.videoWidth, height: source.videoHeight };
   if (typeof VideoFrame !== 'undefined' && source instanceof VideoFrame) {
     return { width: source.displayWidth, height: source.displayHeight };
   }

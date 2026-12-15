@@ -29,7 +29,7 @@ export function beginTextEdit(edit: labelTools.TextEdit) {
   if (state.readOnly) return;
   if (state.draft) commitEdit(state.draft);
   state.textEdit = edit;
-  state.selectedId = edit.annotation.id;
+  state.selectedIds = [edit.annotation.id];
   placeTextField();
   textField.open(edit.annotation.text);
   updateControls();
@@ -44,7 +44,7 @@ export function finishTextEdit() {
   textField.close();
   const next = labelTools.applyTextEdit(state.history.present, edit);
   commitEdit(next);
-  select(findAnnotation(next, edit.annotation.id) ? edit.annotation.id : null);
+  select(findAnnotation(next, edit.annotation.id) ? [edit.annotation.id] : []);
 }
 
 /** What the text, callout, or step tool does when the button is released. */
@@ -53,7 +53,7 @@ export function placeLabel(template: labelTools.LabelTemplate, start: Point, end
   if (action.kind === 'edit') beginTextEdit(action.edit);
   else {
     commitEdit(addAnnotation(state.history.present, action.annotation));
-    select(action.annotation.id);
+    select([action.annotation.id]);
   }
 }
 

@@ -1,5 +1,9 @@
-// The inspector panel on the right (TASK-33): the style of the selected annotation or,
+// The inspector panel on the right (TASK-33): the style of the selected annotations or,
 // with nothing selected, of the active tool for the next annotation it draws.
+//
+// With several annotations selected (TASK-25) it shows every section that applies to at
+// least one of them, and a value only where they agree. A change goes to each annotation
+// it means something for (see `restyleInGroup` in selection.ts), as one undo step.
 //
 // The panel's controls are written once in editor.html; `updateInspector` only shows the
 // sections that apply and sets their values. Rebuilding them on every update would break
@@ -14,20 +18,19 @@ import { showError, ui } from './dom.ts';
 import { commitEdit, deleteSelected } from './edits.ts';
 import * as labelTools from './label-tools.ts';
 import {
+  type Annotation,
   type ArrowHeads,
   type Style,
   contrastingTextColor,
-  findAnnotation,
   isLabelAnnotation,
-  replaceAnnotation,
-  restyleAnnotation,
+  isRedaction,
   sameStyle,
   styleFor,
   styleOf,
   supportsFill,
   supportsTextColor,
 } from './model.ts';
-import { selectedAnnotation, state, toolStyle } from './state.ts';
+import { selectedAnnotations, state, toolStyle } from './state.ts';
 import { drawAnnotations } from './render.ts';
 import {
   BUILT_IN_QUICK_STYLES,
@@ -39,6 +42,7 @@ import {
   previewAnnotation,
   removeQuickStyle,
 } from './quick-styles.ts';
+import { type StyleChange, annotationsWithIds, changeAnnotations, commonValue, resolveStyleChange, restyleInGroup } from './selection.ts';
 import { requestRender } from './view.ts';
 
 /** The colours offered as swatches; the colour picker after them allows any other. */
@@ -58,20 +62,27 @@ const KIND_NAMES: Record<string, string> = {
   crop: 'Crop',
 };
 
-/** What the inspector shows: a selected annotation, the active tool, or nothing. */
-interface Target {
+/** One look shown in the inspector: that of a selected annotation, or the active tool's. */
+interface Look {
   kind: string;
   style: Style;
-  /** True for a selected annotation, false for the tool's style for new ones. */
-  selected: boolean;
 }
 
-function inspectorTarget(): Target | null {
-  const annotation = selectedAnnotation();
-  if (annotation) return { kind: annotation.kind, style: styleOf(annotation), selected: true };
-  if (state.tool === 'select' || state.tool === 'crop') return null;
-  return { kind: state.tool, style: toolStyle(state.tool), selected: false };
+/** The looks the inspector shows: of every selected annotation, or of the active tool
+ * for new ones, or none at all. */
+function inspectorLooks(): Look[] {
+  const selected = selectedAnnotations();
+  if (selected.length > 0) return selected.map((annotation) => ({ kind: annotation.kind, style: styleOf(annotation) }));
+  if (state.tool === 'select' || state.tool === 'crop') return [];
+  return [{ kind: state.tool, style: toolStyle(state.tool) }];
 }
+
+const isLineKind = (kind: string) => kind === 'arrow' || kind === 'line';
+const isRedactionKind = (kind: string) => kind === 'blur' || kind === 'pixelate';
+
+/** Whether something is selected that can be restyled. A new label still being typed is
+ * selected but not in the document yet; a change then goes to its tool. */
+const hasCommittedSelection = () => annotationsWithIds(state.history.present, state.selectedIds).length > 0;
 
 /** Outline width used when an outline is switched back on from "none". */
 const outlineWidthAfterNone = (kind: string) => (supportsTextColor(kind) ? 2 : 4);
@@ -79,30 +90,42 @@ const outlineWidthAfterNone = (kind: string) => (supportsTextColor(kind) ? 2 : 4
 // ---- Applying changes ----
 
 /**
- * Applies a style change to the selected annotation (previewed, or one undo step when
+ * Applies a style change to the selected annotations (previewed, or one undo step when
  * `final`) or, with nothing selected, to the active tool's style.
  */
-function changeStyle(change: Partial<Style>, final: boolean) {
+function changeStyle(change: StyleChange, final: boolean) {
   if (state.readOnly) return;
-  const target = inspectorTarget();
-  if (!target) return;
-  const selected = findAnnotation(state.history.present, state.selectedId);
-  if (selected) {
-    const restyled = restyleAnnotation(selected, change);
-    const next = replaceAnnotation(state.history.present, restyled);
-    if (final) {
-      commitEdit(next);
-      rememberToolStyle(restyled.kind, styleOf(restyled));
-    } else {
-      state.draft = next;
-      requestRender();
-      updateInspector();
-    }
+  if (hasCommittedSelection()) {
+    changeSelected((annotation) => restyleInGroup(annotation, change), final);
     return;
   }
-  const style = styleFor(target.kind, { ...target.style, ...change });
+  const [target] = inspectorLooks();
+  if (!target) return;
+  const style = styleFor(target.kind, { ...target.style, ...resolveStyleChange(change, target.kind, target.style) });
   state.toolStyles[target.kind] = style;
   if (final) rememberToolStyle(target.kind, style);
+  updateInspector();
+}
+
+/**
+ * Restyles every selected annotation with `restyle`, which returns an annotation it does
+ * not apply to unchanged. The others' looks become those of their tools; when two of a
+ * kind end up different, the one selected last wins.
+ */
+function changeSelected(restyle: (annotation: Annotation) => Annotation, final: boolean) {
+  const before = state.history.present;
+  const next = changeAnnotations(before, state.selectedIds, restyle);
+  if (!final) {
+    state.draft = next;
+    requestRender();
+    updateInspector();
+    return;
+  }
+  commitEdit(next);
+  const changed = annotationsWithIds(next, state.selectedIds).filter((annotation) => !before.annotations.includes(annotation));
+  const styles = new Map(changed.map((annotation) => [annotation.kind, styleOf(annotation)]));
+  for (const [kind, style] of styles) rememberToolStyle(kind, style);
+  // A committed change refreshes the panel itself, but re-picking the same look does not.
   updateInspector();
 }
 
@@ -120,124 +143,154 @@ export function rememberToolStyle(kind: string, style: Style) {
 const lastSaved = new Map<string, Style>();
 
 function pickOutline(color: string | null, final: boolean) {
-  const target = inspectorTarget();
-  if (!target) return;
   if (color === null) changeStyle({ strokeWidth: 0 }, final);
-  else if (target.style.strokeWidth === 0) changeStyle({ color, strokeWidth: outlineWidthAfterNone(target.kind) }, final);
-  else changeStyle({ color }, final);
+  else {
+    // Picking a colour brings back an outline that was switched off.
+    changeStyle((kind, style) => (style.strokeWidth === 0 ? { color, strokeWidth: outlineWidthAfterNone(kind) } : { color }), final);
+  }
 }
 
 function setFill(on: boolean) {
-  const target = inspectorTarget();
-  if (!target) return;
   if (!on) {
-    changeStyle({ fillColor: undefined, fillOpacity: undefined }, true);
+    changeStyle((kind) => (supportsFill(kind) ? { fillColor: undefined, fillOpacity: undefined } : {}), true);
     return;
   }
   // Labels start with a solid fill that their text reads well on; shapes start with a
   // soft fill in their outline colour, so the shape stays see-through, which is the
   // usual reason to fill one.
-  const remembered = state.toolStyles[target.kind];
-  const labelFill = contrastingTextColor(target.style.textColor ?? target.style.color);
-  const fillColor = remembered?.fillColor ?? (isLabelKind(target.kind) ? labelFill : target.style.color);
-  const fillOpacity = remembered?.fillOpacity ?? (isLabelKind(target.kind) ? 1 : 0.25);
-  changeStyle({ fillColor, fillOpacity }, true);
+  changeStyle((kind, style) => {
+    // In a group, those that have a fill already keep it, and lines have none.
+    if (!supportsFill(kind) || style.fillColor !== undefined) return {};
+    const remembered = state.toolStyles[kind];
+    const labelFill = contrastingTextColor(style.textColor ?? style.color);
+    return {
+      fillColor: remembered?.fillColor ?? (supportsTextColor(kind) ? labelFill : style.color),
+      fillOpacity: remembered?.fillOpacity ?? defaultFillOpacity(kind),
+    };
+  }, true);
 }
 
-const isLabelKind = (kind: string) => kind === 'text' || kind === 'callout' || kind === 'step';
+/** Labels get a solid fill, so their text stays readable; shapes a see-through one. */
+const defaultFillOpacity = (kind: string) => (supportsTextColor(kind) ? 1 : 0.25);
 
-/** Applies a font size to new labels (remembered) and to the selected label. */
+/** Applies a font size to new labels (remembered) and to the selected labels. */
 function changeFontSize(size: number) {
   if (state.readOnly) return;
   state.defaultFontSize = labelTools.saveDefaultFontSize(size);
-  const selected = findAnnotation(state.history.present, state.selectedId);
-  if (selected && isLabelAnnotation(selected)) {
-    commitEdit(replaceAnnotation(state.history.present, { ...selected, fontSize: state.defaultFontSize }));
-  } else updateInspector();
+  const fontSize = state.defaultFontSize;
+  commitEdit(
+    changeAnnotations(state.history.present, state.selectedIds, (annotation) =>
+      isLabelAnnotation(annotation) ? { ...annotation, fontSize } : annotation,
+    ),
+  );
+  updateInspector();
 }
 
 // ---- Showing the target ----
 
-/** Marks the swatch of `color` (or the "none" swatch for null) as the current one. */
-function showSwatch(row: HTMLElement, color: string | null) {
+/** Marks the swatch of `color` (or the "none" swatch for null) as the current one.
+ * Undefined, when the selected annotations differ, marks none of them. */
+function showSwatch(row: HTMLElement, color: string | null | undefined) {
   for (const swatch of row.querySelectorAll<HTMLButtonElement>('.swatch')) {
     const value = swatch.dataset.color ?? null;
     swatch.classList.toggle('current', value === color);
     swatch.setAttribute('aria-pressed', String(value === color));
   }
   const picker = row.querySelector<HTMLInputElement>('input[type=color]');
-  if (picker && color !== null && document.activeElement !== picker) picker.value = color;
+  if (picker && color && document.activeElement !== picker) picker.value = color;
 }
 
-function showRange(input: HTMLInputElement, output: HTMLOutputElement, value: number, unit: string) {
+/** Shows the value all selected annotations share. When they differ, the slider sits at
+ * the value of the one selected last. */
+function showRange(input: HTMLInputElement, output: HTMLOutputElement, values: number[], unit: string) {
+  if (values.length === 0) return;
   // Leave a slider alone while it is being dragged.
-  if (document.activeElement !== input) input.value = String(value);
-  output.textContent = `${Math.round(value * 10) / 10}${unit}`;
+  if (document.activeElement !== input) input.value = String(values[values.length - 1]);
+  const value = commonValue(values);
+  output.textContent = value === undefined ? 'Mixed' : `${Math.round(value * 10) / 10}${unit}`;
 }
 
 /** Shows the sections that apply to the selection or the active tool, with their values. */
 export function updateInspector() {
-  const target = inspectorTarget();
+  const looks = inspectorLooks();
   const { inspector: panel } = ui;
+  const count = state.selectedIds.length;
   panel.fields.disabled = state.readOnly;
-  const kind = target?.kind ?? (state.tool === 'crop' ? 'crop' : '');
+  // The kind all looks share; a mixed group has none.
+  const kind = looks.length > 0 ? (commonValue(looks.map((look) => look.kind)) ?? '') : state.tool === 'crop' ? 'crop' : '';
   const name = KIND_NAMES[kind] ?? '';
 
-  panel.title.textContent = name || 'Nothing selected';
+  panel.title.textContent = count > 1 ? `${count} annotations` : name || 'Nothing selected';
   panel.icon.setAttribute('href', `#icon-${kind || 'select'}`);
-  panel.hint.textContent = !target
-    ? kind === 'crop'
-      ? 'Drag the handles, move the area, or draw a new one. Enter or a double-click applies it; Esc cancels.'
-      : 'Select an annotation to change its look, or pick a tool to set the look of the next one.'
-    : target.selected
-      ? `Changes apply to this ${name.toLowerCase()} and to new ones.`
-      : `The look of the next ${name.toLowerCase()} you add.`;
+  panel.hint.textContent =
+    looks.length === 0
+      ? kind === 'crop'
+        ? 'Drag the handles, move the area, or draw a new one. Enter or a double-click applies it; Esc cancels.'
+        : 'Select an annotation to change its look, or pick a tool to set the look of the next one.'
+      : count > 1
+        ? 'Changes apply to all of them, where they fit, and to new ones.'
+        : count === 1
+          ? `Changes apply to this ${name.toLowerCase()} and to new ones.`
+          : `The look of the next ${name.toLowerCase()} you add.`;
 
-  const style = target?.style;
-  const has = (test: (kind: string) => boolean) => target !== null && test(target.kind);
-  const isRedaction = kind === 'blur' || kind === 'pixelate';
-  const outlined = has((k) => k !== 'blur' && k !== 'pixelate');
-  panel.quickSection.hidden = !target || isRedaction;
-  panel.textSection.hidden = !has(supportsTextColor);
-  panel.outlineSection.hidden = !outlined;
-  panel.fillSection.hidden = !has(supportsFill);
-  panel.headsSection.hidden = !has((k) => k === 'arrow');
-  panel.redactionSection.hidden = !isRedaction;
-  panel.cropSection.hidden = kind !== 'crop' || target !== null;
-  panel.arrangeSection.hidden = !target?.selected;
-  if (!target || !style) return;
-  showQuickStyles(target.kind);
+  const outlined = looks.filter((look) => !isRedactionKind(look.kind));
+  const fillable = looks.filter((look) => supportsFill(look.kind));
+  const labels = looks.filter((look) => supportsTextColor(look.kind));
+  const arrows = looks.filter((look) => look.kind === 'arrow');
+  panel.quickSection.hidden = outlined.length === 0;
+  panel.textSection.hidden = labels.length === 0;
+  panel.outlineSection.hidden = outlined.length === 0;
+  panel.fillSection.hidden = fillable.length === 0;
+  panel.headsSection.hidden = arrows.length === 0;
+  panel.redactionSection.hidden = looks.length === 0 || outlined.length > 0;
+  panel.cropSection.hidden = kind !== 'crop';
+  panel.arrangeSection.hidden = count === 0;
+  // There is no single look to save when several annotations are selected.
+  panel.saveQuickStyleButton.hidden = count > 1;
 
-  if (supportsTextColor(target.kind)) {
-    showSwatch(panel.textSwatches, style.textColor ?? style.color);
-    const annotation = selectedAnnotation();
-    labelTools.showFontSize(ui.fontSizeSelect, annotation && 'fontSize' in annotation ? annotation.fontSize : state.defaultFontSize);
-  }
-
-  if (outlined) {
-    const lineKind = target.kind === 'arrow' || target.kind === 'line';
-    const highlight = target.kind === 'highlight';
-    panel.outlineTitle.textContent = lineKind ? 'Line' : highlight ? 'Colour' : 'Outline';
+  if (outlined.length > 0) {
+    showQuickStyles(outlined[outlined.length - 1].kind);
+    const highlightsOnly = outlined.every((look) => look.kind === 'highlight');
+    const anyLine = outlined.some((look) => isLineKind(look.kind));
+    panel.outlineTitle.textContent = highlightsOnly
+      ? 'Colour'
+      : outlined.every((look) => isLineKind(look.kind))
+        ? 'Line'
+        : 'Outline';
     // Only closed shapes and labels can do without an outline.
-    panel.outlineNone.hidden = !supportsFill(target.kind);
-    showSwatch(panel.outlineSwatches, style.strokeWidth === 0 && supportsFill(target.kind) ? null : style.color);
-    panel.widthRow.hidden = highlight;
-    panel.widthInput.min = lineKind ? '1' : '0';
-    showRange(panel.widthInput, panel.widthOutput, style.strokeWidth, ' px');
+    panel.outlineNone.hidden = fillable.length === 0;
+    showSwatch(
+      panel.outlineSwatches,
+      commonValue(outlined.map(({ kind, style }) => (style.strokeWidth === 0 && supportsFill(kind) ? null : style.color))),
+    );
+    panel.widthRow.hidden = highlightsOnly;
+    panel.widthInput.min = anyLine ? '1' : '0';
+    const widths = outlined.filter((look) => look.kind !== 'highlight').map((look) => look.style.strokeWidth);
+    showRange(panel.widthInput, panel.widthOutput, widths, ' px');
   }
 
-  if (supportsFill(target.kind)) {
-    const filled = style.fillColor !== undefined;
-    panel.fillSwitch.checked = filled;
-    panel.fillBody.classList.toggle('off', !filled);
-    showSwatch(panel.fillSwatches, style.fillColor ?? null);
-    showRange(panel.opacityInput, panel.opacityOutput, Math.round((style.fillOpacity ?? 1) * 100), ' %');
+  if (labels.length > 0) {
+    showSwatch(panel.textSwatches, commonValue(labels.map(({ style }) => style.textColor ?? style.color)));
+    const sizes = selectedAnnotations().flatMap((annotation) => ('fontSize' in annotation ? [annotation.fontSize] : []));
+    const size = sizes.length > 0 ? commonValue(sizes) : state.defaultFontSize;
+    if (size === undefined) ui.fontSizeSelect.selectedIndex = -1; // different sizes: show none
+    else labelTools.showFontSize(ui.fontSizeSelect, size);
   }
 
-  if (target.kind === 'arrow') {
-    for (const button of panel.headButtons) {
-      button.setAttribute('aria-pressed', String(button.dataset.heads === (style.arrowHeads ?? 'end')));
-    }
+  if (fillable.length > 0) {
+    const filled = fillable.filter((look) => look.style.fillColor !== undefined);
+    panel.fillSwitch.checked = filled.length === fillable.length;
+    // Some filled, some not: the switch sits in between, and clicking it fills the rest.
+    panel.fillSwitch.indeterminate = filled.length > 0 && filled.length < fillable.length;
+    panel.fillBody.classList.toggle('off', filled.length === 0);
+    showSwatch(panel.fillSwatches, commonValue(fillable.map(({ style }) => style.fillColor ?? null)));
+    const opacities = (filled.length > 0 ? filled : fillable).map(({ style }) => Math.round((style.fillOpacity ?? 1) * 100));
+    showRange(panel.opacityInput, panel.opacityOutput, opacities, ' %');
+  }
+
+  if (arrows.length > 0) {
+    const heads = commonValue(arrows.map(({ style }) => style.arrowHeads ?? 'end'));
+    for (const button of panel.headButtons) button.setAttribute('aria-pressed', String(button.dataset.heads === heads));
   }
 }
 
@@ -304,21 +357,29 @@ function previewCanvas(kind: string, quickStyle: Style): HTMLCanvasElement {
   return canvas;
 }
 
-/** Applies a quick style to the selected annotation (one undo step) or to the active tool. */
+/** Applies a quick style to the selected annotations (one undo step) or to the active tool. */
 function applyQuick(quickStyle: Style) {
   if (state.readOnly) return;
-  const target = inspectorTarget();
+  if (hasCommittedSelection()) {
+    changeSelected(
+      (annotation) =>
+        // Blur and pixelate have no look.
+        isRedaction(annotation)
+          ? annotation
+          : { ...annotation, style: applyQuickStyle(annotation.kind, styleOf(annotation), quickStyle) },
+      true,
+    );
+    return;
+  }
+  const [target] = inspectorLooks();
   if (!target) return;
-  const style = applyQuickStyle(target.kind, target.style, quickStyle);
-  const selected = findAnnotation(state.history.present, state.selectedId);
-  if (selected) commitEdit(replaceAnnotation(state.history.present, { ...selected, style }));
-  rememberToolStyle(target.kind, style);
+  rememberToolStyle(target.kind, applyQuickStyle(target.kind, target.style, quickStyle));
   updateInspector();
 }
 
 function saveCurrentAsQuickStyle() {
-  const target = inspectorTarget();
-  if (!target || state.readOnly) return;
+  const [target] = inspectorLooks();
+  if (!target || state.selectedIds.length > 1 || state.readOnly) return;
   state.quickStyles = addQuickStyle(state.quickStyles, target.style);
   saveQuickStyles();
 }
@@ -360,7 +421,7 @@ function buildSwatches(row: HTMLElement, label: string, onPick: (color: string |
 }
 
 /** A slider previews while dragged and commits once when let go. */
-function wireRange(input: HTMLInputElement, toChange: (value: number) => Partial<Style>) {
+function wireRange(input: HTMLInputElement, toChange: (value: number) => StyleChange) {
   input.addEventListener('input', () => changeStyle(toChange(Number(input.value)), false));
   input.addEventListener('change', () => {
     changeStyle(toChange(Number(input.value)), true);
@@ -372,24 +433,25 @@ export function installInspector() {
   const { inspector: panel } = ui;
   buildSwatches(panel.outlineSwatches, 'Outline', pickOutline);
   buildSwatches(panel.fillSwatches, 'Fill', (fillColor, final) => {
-    const target = inspectorTarget();
-    if (fillColor === null || !target) return;
+    if (fillColor === null) return;
     // Picking a colour switches the fill on.
-    const fillOpacity = target.style.fillOpacity ?? (isLabelKind(target.kind) ? 1 : 0.25);
-    changeStyle({ fillColor, fillOpacity }, final);
+    changeStyle(
+      (kind, style) => (supportsFill(kind) ? { fillColor, fillOpacity: style.fillOpacity ?? defaultFillOpacity(kind) } : {}),
+      final,
+    );
   });
   buildSwatches(panel.textSwatches, 'Text', (textColor, final) => {
-    if (textColor !== null) changeStyle({ textColor }, final);
+    if (textColor !== null) changeStyle((kind) => (supportsTextColor(kind) ? { textColor } : {}), final);
   });
   wireRange(panel.widthInput, (strokeWidth) => ({ strokeWidth }));
-  wireRange(panel.opacityInput, (percent) => ({ fillOpacity: percent / 100 }));
+  wireRange(panel.opacityInput, (percent) => (_kind, style) => (style.fillColor === undefined ? {} : { fillOpacity: percent / 100 }));
   panel.fillSwitch.addEventListener('change', () => {
     setFill(panel.fillSwitch.checked);
     panel.fillSwitch.blur();
   });
   for (const button of panel.headButtons) {
     button.addEventListener('click', () => {
-      changeStyle({ arrowHeads: button.dataset.heads as ArrowHeads }, true);
+      changeStyle((kind) => (kind === 'arrow' ? { arrowHeads: button.dataset.heads as ArrowHeads } : {}), true);
       button.blur();
     });
   }

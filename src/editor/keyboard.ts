@@ -1,11 +1,21 @@
 // Keyboard shortcuts for the editor window.
 import { copyImage, exportImage } from './copy-export.ts';
-import { deleteSelected, redoEdit, select, undoEdit } from './edits.ts';
-import { shiftChanged, updateCursor } from './pointer.ts';
+import { deleteSelected, nudgeSelected, redoEdit, select, undoEdit } from './edits.ts';
+import { cancelMarquee, shiftChanged, updateCursor } from './pointer.ts';
 import { state } from './state.ts';
 import { isTypingTarget } from './text-field.ts';
 import { cancelCrop, setTool } from './toolbar.ts';
 import { actualSize, fitToWindow, zoomStep } from './view.ts';
+
+/** The direction each arrow key moves the selected annotations in (image y grows downwards). */
+const ARROWS: Record<string, { x: number; y: number }> = {
+  arrowleft: { x: -1, y: 0 },
+  arrowright: { x: 1, y: 0 },
+  arrowup: { x: 0, y: -1 },
+  arrowdown: { x: 0, y: 1 },
+};
+/** How far an arrow key moves with Shift held, in image pixels (1 without). */
+const LARGE_NUDGE = 10;
 
 function keyDown(event: KeyboardEvent) {
   // Shortcuts must not fire while the user types into a text box or a toolbar control.
@@ -23,9 +33,14 @@ function keyDown(event: KeyboardEvent) {
   else if (ctrl && key === 'c' && !event.shiftKey) copyImage();
   else if (ctrl && key === 's' && !event.shiftKey) exportImage();
   else if (ctrl) handled = false;
-  else if (key === 'delete' || key === 'backspace') deleteSelected();
+  else if (key in ARROWS) {
+    const distance = event.shiftKey ? LARGE_NUDGE : 1;
+    handled = !event.altKey && nudgeSelected(ARROWS[key].x * distance, ARROWS[key].y * distance, event.repeat);
+  } else if (key === 'delete' || key === 'backspace') deleteSelected();
   else if (key === 'escape' && tool === 'crop') cancelCrop();
-  else if (key === 'escape') select(null);
+  else if (key === 'escape') {
+    if (!cancelMarquee()) select([]);
+  }
   // Enter applies the crop. Handling it here (and preventing the default below) also
   // stops Enter from clicking a toolbar button that still has the focus.
   else if (key === 'enter' && tool === 'crop') setTool('select');

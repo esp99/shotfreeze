@@ -11,6 +11,12 @@
 //!     edits.json      editor annotations (only exists once the capture has been edited)
 //! ```
 //!
+//! Once a capture has been edited, its thumbnail shows the edits (TASK-22). The library
+//! page draws it, as the editor would, and saves it with `save_edited_thumbnail`. To know
+//! which edits a thumbnail shows, it gets the same modification time as the `edits.json`
+//! it was drawn from: a thumbnail whose time differs is out of date ("stale") and is
+//! drawn again. That also catches edits saved while the app was quitting.
+//!
 //! Keeping one folder per capture means deleting a capture is a single folder removal,
 //! and the original image cannot be overwritten by saving edits.
 
@@ -20,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const ORIGINAL_FILE: &str = "original.png";
 const METADATA_FILE: &str = "metadata.json";
@@ -132,23 +139,70 @@ impl CaptureLibrary {
         Ok(self.capture_dir(id)?.join(ORIGINAL_FILE))
     }
 
-    /// Returns the capture's thumbnail, creating it from the original first if it is
-    /// missing (for captures saved before thumbnails existed, or if it was deleted).
-    pub fn thumbnail_path(&self, id: &str) -> Result<PathBuf, String> {
+    /// Returns the capture's thumbnail as PNG bytes. A missing one (for captures saved
+    /// before thumbnails existed, or if it was deleted) is made from the original. It is
+    /// only saved when the capture has no edits: otherwise the library page soon draws
+    /// one with the edits (see `stale_thumbnails`), and an unedited one saved now would
+    /// look up to date.
+    pub fn thumbnail_png(&self, id: &str) -> Result<Vec<u8>, String> {
         let dir = self.capture_dir(id)?;
         let path = dir.join(THUMBNAIL_FILE);
         if path.is_file() {
-            return Ok(path);
+            return fs::read(&path).map_err(|e| format!("Could not read thumbnail: {e}"));
         }
-        let original = image::open(dir.join(ORIGINAL_FILE))
-            .map_err(|e| format!("Could not read the original image: {e}"))?
-            .to_rgba8();
-        let mut png = Vec::new();
-        make_thumbnail(&original)
-            .write_to(&mut io::Cursor::new(&mut png), image::ImageFormat::Png)
-            .map_err(|e| format!("Could not encode thumbnail: {e}"))?;
-        write_file_atomically(&path, &png).map_err(|e| format!("Could not save thumbnail: {e}"))?;
-        Ok(path)
+        let png = original_thumbnail_png(&dir)?;
+        if edits_revision(&dir).is_none() {
+            write_file_atomically(&path, &png).map_err(|e| format!("Could not save thumbnail: {e}"))?;
+        }
+        Ok(png)
+    }
+
+    /// The edited captures whose thumbnail does not show their current edits, with the
+    /// revision of those edits (see `edits_revision`).
+    pub fn stale_thumbnails(&self) -> Result<Vec<StaleThumbnail>, String> {
+        let entries = fs::read_dir(&self.root).map_err(|e| format!("Could not read library: {e}"))?;
+        let mut stale: Vec<StaleThumbnail> = entries
+            .flatten()
+            .filter(|entry| !entry.file_name().to_string_lossy().ends_with(PARTIAL_SUFFIX))
+            .filter_map(|entry| {
+                let dir = entry.path();
+                let revision = edits_revision(&dir)?;
+                let shown = modified_time(&dir.join(THUMBNAIL_FILE)).map(revision_text);
+                (shown.as_deref() != Some(revision.as_str())).then(|| StaleThumbnail {
+                    id: entry.file_name().to_string_lossy().into_owned(),
+                    revision,
+                })
+            })
+            .collect();
+        // Newest first, like the library shows them. IDs start with the capture time.
+        stale.sort_by(|a, b| b.id.cmp(&a.id));
+        Ok(stale)
+    }
+
+    /// The revision of the capture's saved edits, or `None` if it was never edited.
+    pub fn edits_revision(&self, id: &str) -> Result<Option<String>, String> {
+        Ok(edits_revision(&self.capture_dir(id)?))
+    }
+
+    /// Saves a thumbnail drawn with the edits of `revision`: `png`, or with `None` (the
+    /// edits were all removed) one made from the original again. Returns false without
+    /// saving when the edits have changed since, because a newer thumbnail is on its way.
+    /// original.png and edits.json are only read.
+    pub fn save_edited_thumbnail(&self, id: &str, revision: &str, png: Option<&[u8]>) -> Result<bool, String> {
+        let dir = self.capture_dir(id)?;
+        let Some(edits_time) = modified_time(&dir.join(EDITS_FILE)) else {
+            return Ok(false);
+        };
+        if revision_text(edits_time) != revision {
+            return Ok(false);
+        }
+        let png = match png {
+            Some(png) => png.to_vec(),
+            None => original_thumbnail_png(&dir)?,
+        };
+        write_file_with_time(&dir.join(THUMBNAIL_FILE), &png, edits_time)
+            .map_err(|e| format!("Could not save thumbnail: {e}"))?;
+        Ok(true)
     }
 
     /// Returns the saved edits, or `None` if the capture has never been edited.
@@ -192,6 +246,40 @@ impl CaptureLibrary {
     }
 }
 
+/// An edited capture whose thumbnail is out of date.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct StaleThumbnail {
+    pub id: String,
+    pub revision: String,
+}
+
+fn modified_time(path: &Path) -> Option<SystemTime> {
+    fs::metadata(path).and_then(|metadata| metadata.modified()).ok()
+}
+
+/// A file time as text: nanoseconds since 1970. Windows keeps file times to 100 ns.
+fn revision_text(time: SystemTime) -> String {
+    time.duration_since(UNIX_EPOCH).map(|since| since.as_nanos()).unwrap_or(0).to_string()
+}
+
+/// Which saved edits a capture has: the modification time of its `edits.json` as text,
+/// or `None` if it has none. Every save of the edits changes it.
+fn edits_revision(dir: &Path) -> Option<String> {
+    modified_time(&dir.join(EDITS_FILE)).map(revision_text)
+}
+
+/// The thumbnail of the untouched original, as PNG bytes.
+fn original_thumbnail_png(dir: &Path) -> Result<Vec<u8>, String> {
+    let original = image::open(dir.join(ORIGINAL_FILE))
+        .map_err(|e| format!("Could not read the original image: {e}"))?
+        .to_rgba8();
+    let mut png = Vec::new();
+    make_thumbnail(&original)
+        .write_to(&mut io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .map_err(|e| format!("Could not encode thumbnail: {e}"))?;
+    Ok(png)
+}
+
 fn new_capture_id(captured_at: DateTime<Local>) -> String {
     let random = uuid::Uuid::new_v4().simple().to_string();
     format!("{}-{}", captured_at.format("%Y%m%d-%H%M%S"), &random[..8])
@@ -221,10 +309,24 @@ fn read_metadata(dir: &Path) -> Result<CaptureMetadata, String> {
 /// Writes to a temporary file in the same folder and then renames it over the target,
 /// so readers never see a half-written file.
 pub fn write_file_atomically(path: &Path, contents: &[u8]) -> io::Result<()> {
+    write_file(path, contents, None)
+}
+
+/// Like `write_file_atomically`, and gives the file the modification time `modified`.
+/// The time is set before the file is renamed into place, so no reader sees the file
+/// with another time.
+fn write_file_with_time(path: &Path, contents: &[u8], modified: SystemTime) -> io::Result<()> {
+    write_file(path, contents, Some(modified))
+}
+
+fn write_file(path: &Path, contents: &[u8], modified: Option<SystemTime>) -> io::Result<()> {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
     temp.write_all(contents)?;
     temp.as_file().sync_all()?;
+    if let Some(modified) = modified {
+        temp.as_file().set_modified(modified)?;
+    }
     temp.persist(path).map_err(|e| e.error)?;
     Ok(())
 }
@@ -307,13 +409,88 @@ mod tests {
         let wide = RgbaImage::from_pixel(1920, 1080, image::Rgba([10, 20, 30, 255]));
         let saved = library.save_capture(&wide, monitor_source()).unwrap();
 
-        let path = library.thumbnail_path(&saved.id).unwrap();
+        let path = temp.path().join(&saved.id).join(THUMBNAIL_FILE);
         let thumbnail = image::open(&path).unwrap().to_rgba8();
         assert_eq!(thumbnail.dimensions(), (THUMBNAIL_MAX_SIDE, 270));
 
         fs::remove_file(&path).unwrap();
-        let rebuilt = image::open(library.thumbnail_path(&saved.id).unwrap()).unwrap().to_rgba8();
+        let rebuilt = image::load_from_memory(&library.thumbnail_png(&saved.id).unwrap()).unwrap().to_rgba8();
         assert_eq!(rebuilt, thumbnail);
+        assert!(path.is_file(), "a capture without edits keeps its rebuilt thumbnail");
+    }
+
+    /// A one-pixel PNG of the given colour, standing in for a thumbnail drawn with edits.
+    fn png_of_color(color: [u8; 4]) -> Vec<u8> {
+        let mut png = Vec::new();
+        RgbaImage::from_pixel(1, 1, image::Rgba(color))
+            .write_to(&mut io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        png
+    }
+
+    #[test]
+    fn edited_thumbnails_follow_the_edits_without_touching_original_or_edits() {
+        let temp = tempfile::tempdir().unwrap();
+        let library = CaptureLibrary::open(temp.path().to_path_buf()).unwrap();
+        let saved = library.save_capture(&test_image(), monitor_source()).unwrap();
+        let dir = temp.path().join(&saved.id);
+        let unedited = library.thumbnail_png(&saved.id).unwrap();
+        assert!(library.stale_thumbnails().unwrap().is_empty(), "never edited: nothing to draw");
+        assert_eq!(library.edits_revision(&saved.id).unwrap(), None);
+
+        library.save_edits(&saved.id, &json!({ "version": 1, "annotations": [1] })).unwrap();
+        let revision = library.edits_revision(&saved.id).unwrap().unwrap();
+        let stale = library.stale_thumbnails().unwrap();
+        assert_eq!(stale, vec![StaleThumbnail { id: saved.id.clone(), revision: revision.clone() }]);
+
+        let original_bytes = fs::read(dir.join(ORIGINAL_FILE)).unwrap();
+        let edits_bytes = fs::read(dir.join(EDITS_FILE)).unwrap();
+        let edited = png_of_color([255, 0, 0, 255]);
+        assert!(library.save_edited_thumbnail(&saved.id, &revision, Some(&edited)).unwrap());
+        assert_eq!(library.thumbnail_png(&saved.id).unwrap(), edited);
+        assert!(library.stale_thumbnails().unwrap().is_empty());
+        assert_eq!(fs::read(dir.join(ORIGINAL_FILE)).unwrap(), original_bytes);
+        assert_eq!(fs::read(dir.join(EDITS_FILE)).unwrap(), edits_bytes);
+        assert_eq!(library.edits_revision(&saved.id).unwrap().unwrap(), revision);
+
+        // Removing every edit: the thumbnail is made from the original again.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        library.save_edits(&saved.id, &json!({ "version": 1, "annotations": [] })).unwrap();
+        let emptied = library.edits_revision(&saved.id).unwrap().unwrap();
+        assert!(library.save_edited_thumbnail(&saved.id, &emptied, None).unwrap());
+        assert_eq!(library.thumbnail_png(&saved.id).unwrap(), unedited);
+        assert!(library.stale_thumbnails().unwrap().is_empty());
+    }
+
+    #[test]
+    fn thumbnails_of_older_edits_are_not_saved() {
+        let temp = tempfile::tempdir().unwrap();
+        let library = CaptureLibrary::open(temp.path().to_path_buf()).unwrap();
+        let saved = library.save_capture(&test_image(), monitor_source()).unwrap();
+        library.save_edits(&saved.id, &json!({ "annotations": [1] })).unwrap();
+        let old = library.edits_revision(&saved.id).unwrap().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        library.save_edits(&saved.id, &json!({ "annotations": [2] })).unwrap();
+
+        let unedited = library.thumbnail_png(&saved.id).unwrap();
+        assert!(!library.save_edited_thumbnail(&saved.id, &old, Some(&png_of_color([0, 0, 0, 255]))).unwrap());
+        assert_eq!(library.thumbnail_png(&saved.id).unwrap(), unedited);
+        assert_eq!(library.stale_thumbnails().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_missing_thumbnail_of_an_edited_capture_is_shown_but_not_saved() {
+        let temp = tempfile::tempdir().unwrap();
+        let library = CaptureLibrary::open(temp.path().to_path_buf()).unwrap();
+        let saved = library.save_capture(&test_image(), monitor_source()).unwrap();
+        library.save_edits(&saved.id, &json!({ "annotations": [1] })).unwrap();
+        let path = temp.path().join(&saved.id).join(THUMBNAIL_FILE);
+        fs::remove_file(&path).unwrap();
+
+        let shown = image::load_from_memory(&library.thumbnail_png(&saved.id).unwrap()).unwrap().to_rgba8();
+        assert_eq!(shown, test_image(), "the original stands in until the edited one is drawn");
+        assert!(!path.exists());
+        assert_eq!(library.stale_thumbnails().unwrap().len(), 1);
     }
 
     #[test]
@@ -321,7 +498,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let library = CaptureLibrary::open(temp.path().to_path_buf()).unwrap();
         let saved = library.save_capture(&test_image(), monitor_source()).unwrap();
-        let thumbnail = image::open(library.thumbnail_path(&saved.id).unwrap()).unwrap().to_rgba8();
+        let thumbnail = image::load_from_memory(&library.thumbnail_png(&saved.id).unwrap()).unwrap().to_rgba8();
         assert_eq!(thumbnail, test_image());
     }
 

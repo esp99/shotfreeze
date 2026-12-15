@@ -20,7 +20,7 @@ export function setTool(next: Tool) {
   if (leavingCrop) applyCrop();
   if (enteringCrop) {
     if (state.draft) commitEdit(state.draft);
-    select(null);
+    select([]);
     state.cropEdit = appliedCrop();
   }
   state.tool = next;

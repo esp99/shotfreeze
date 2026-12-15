@@ -30,6 +30,12 @@ export function commit<T>(history: History<T>, next: T): History<T> {
   return { past, present: next, future: [] };
 }
 
+/** Replaces the present without a new undo step, for a change that continues the last one
+ * (the repeats of an arrow key being held down). */
+export function amend<T>(history: History<T>, next: T): History<T> {
+  return { ...history, present: next, future: [] };
+}
+
 export function canUndo<T>(history: History<T>): boolean {
   return history.past.length > 0;
 }

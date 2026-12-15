@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { exportArea } from './export.ts';
+import { exportArea, scaledSize } from './export.ts';
 
 const image = { width: 800, height: 600 };
 
@@ -29,4 +29,11 @@ test('an empty crop or one outside the image falls back to the whole image', () 
   assert.deepEqual(exportArea(image, { x: 10, y: 10, width: 0, height: 50 }), whole);
   assert.deepEqual(exportArea(image, { x: 900, y: 10, width: 50, height: 50 }), whole);
   assert.deepEqual(exportArea(image, { x: Number.NaN, y: 0, width: 10, height: 10 }), whole);
+});
+
+test('thumbnails are scaled down to the longest side, keeping their shape, never up', () => {
+  assert.deepEqual(scaledSize({ width: 1920, height: 1080 }, 480), { width: 480, height: 270 });
+  assert.deepEqual(scaledSize({ width: 300, height: 5000 }, 480), { width: 29, height: 480 });
+  assert.deepEqual(scaledSize({ width: 200, height: 100 }, 480), { width: 200, height: 100 });
+  assert.deepEqual(scaledSize({ width: 5000, height: 2 }, 480), { width: 480, height: 1 });
 });
