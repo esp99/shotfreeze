@@ -67,6 +67,12 @@ interface OverlayFrame {
   frameUrl: string;
   /** Every window on screen when the capture started, topmost first. */
   windows: ScreenWindow[];
+  /**
+   * `any` (the hotkey): drag a region or click a window. From the capture options panel,
+   * `window` picks windows only (a drag does not draw), and `scrolling` starts in
+   * scrolling capture mode.
+   */
+  start: 'any' | 'window' | 'scrolling';
 }
 
 /** The window (or control inside it) that a click would capture. */
@@ -279,7 +285,8 @@ async function loadSession() {
   selectionRevision = 0;
   hover = null;
   pointer = null;
-  scrollMode = false; // S pressed on another overlay during the previous capture
+  // Also clears S pressed on another overlay during the previous capture.
+  scrollMode = next.start === 'scrolling';
   screenCanvas.style.cursor = 'crosshair';
   screenCanvas.width = next.width;
   screenCanvas.height = next.height;
@@ -569,7 +576,9 @@ function updateHint() {
     mode.kind === 'idle'
       ? scrollMode
         ? 'Scrolling capture: click the window or drag over the area to scroll · Esc to go back'
-        : 'Click a window to capture it (hold Ctrl for a control) · Drag to select an area · Shift to adjust · S scrolling capture · F full screen · A all monitors · Esc to cancel'
+        : frame?.start === 'window'
+          ? 'Click a window to capture it (hold Ctrl for a control) · Shift-click to adjust · F full screen · A all monitors · Esc to cancel'
+          : 'Click a window to capture it (hold Ctrl for a control) · Drag to select an area · Shift to adjust · S scrolling capture · F full screen · A all monitors · Esc to cancel'
       : mode.kind === 'drawing' || mode.kind === 'watching'
         ? ''
         : 'Drag the edges to adjust · Enter to capture · S scrolling capture · Esc to select again';
@@ -628,7 +637,7 @@ screenCanvas.addEventListener('pointermove', (event) => {
       break;
     case 'drawing': {
       const distance = Math.hypot(event.clientX - mode.startClientX, event.clientY - mode.startClientY);
-      if (distance >= DRAG_THRESHOLD && !mode.moved) {
+      if (distance >= DRAG_THRESHOLD && !mode.moved && frame.start !== 'window') {
         mode.moved = true;
         hover = null; // a drag means a region, not the window under the pointer
         emit('overlay-hover', { from: windowLabel, target: null });

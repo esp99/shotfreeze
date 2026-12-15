@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod capture;
+mod capture_options;
 mod editor;
 mod export;
 mod hotkey;
@@ -40,8 +41,13 @@ pub fn show_main_window(app: &AppHandle) {
 
 /// The single entry point for the hotkey, the tray, and the window button: freezes the
 /// screens and opens the selection overlay. The overlay saves the result to the library.
+///
+/// It always captures at once: a delayed capture counting down from the capture options
+/// panel is cancelled, and the panel closes.
 pub fn start_capture(app: &AppHandle) {
-    overlay::start_capture(app);
+    capture_options::cancel_countdown(app);
+    capture_options::close_panel(app);
+    overlay::start_capture(app, overlay::OverlayStart::Any);
 }
 
 // ---- Commands the front end can call with `invoke("name", args)` ----
@@ -222,6 +228,7 @@ fn main() {
             app.manage(overlay::OverlayState::default());
             app.manage(scroll_capture::ScrollCaptureState::default());
             app.manage(editor::QuitState::default());
+            app.manage(capture_options::CountdownState::default());
 
             tray::create_tray(app)?;
             hotkey::apply_capture_hotkey(app.handle(), &hotkey_text);
@@ -276,6 +283,12 @@ fn main() {
             save_edits,
             library_folder,
             capture_now,
+            capture_options::get_capture_options,
+            capture_options::start_capture_with_options,
+            capture_options::open_capture_options,
+            capture_options::close_capture_options,
+            capture_options::capture_countdown_status,
+            capture_options::cancel_capture_countdown,
             get_hotkey_status,
             set_capture_hotkey,
             get_after_capture,

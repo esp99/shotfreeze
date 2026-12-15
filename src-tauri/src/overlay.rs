@@ -42,9 +42,31 @@ struct CaptureSession {
     monitors: Vec<FrozenMonitor>,
     /// Windows on screen when the capture started, topmost first.
     windows: Vec<ScreenWindow>,
+    /// What the overlays offer first (see `OverlayStart`).
+    start: OverlayStart,
     /// One flag per monitor: has that overlay drawn its frame yet?
     ready: Vec<bool>,
     shown: bool,
+}
+
+/// How the overlay starts. The hotkey always uses `Any`; the capture options panel can
+/// ask for the others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OverlayStart {
+    /// Drag a region or click a window.
+    Any,
+    /// Click a window; dragging does not draw a region.
+    Window,
+    /// Scrolling capture mode is on, as after pressing S.
+    Scrolling,
+}
+
+/// Which full-screen capture `capture_full_screen` takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FullScreen {
+    MonitorUnderPointer,
+    AllMonitors,
 }
 
 /// Overlay bookkeeping, registered with `app.manage` next to `AppState`.
@@ -77,31 +99,87 @@ pub struct OverlayFrame {
     /// Every window on screen in desktop pixels, topmost first, for hover highlighting.
     /// Each overlay gets all of them, so a window spanning two monitors lights up on both.
     windows: Vec<ScreenWindow>,
+    start: OverlayStart,
 }
 
 /// Starts a capture: freezes the screens and opens the overlays. Runs on a background
 /// thread so the hotkey handler and tray menu return immediately.
-pub fn start_capture(app: &AppHandle) {
+pub fn start_capture(app: &AppHandle, start: OverlayStart) {
     let app = app.clone();
     std::thread::spawn(move || {
-        let state = app.state::<OverlayState>();
-        // `compare_exchange` sets `active` to true only if it was false, in one step,
-        // so two quick hotkey presses can't both start a capture.
-        if state
-            .active
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
-        {
+        if !take_capture_lock(&app) {
             return;
         }
-        if let Err(error) = open_overlays(&app) {
+        if let Err(error) = open_overlays(&app, start) {
             end_session(&app);
             report_failure(&app, error);
         }
     });
 }
 
-fn open_overlays(app: &AppHandle) -> Result<(), String> {
+/// Marks a capture as running. Returns false if one already is.
+fn take_capture_lock(app: &AppHandle) -> bool {
+    // `compare_exchange` sets `active` to true only if it was false, in one step, so two
+    // quick hotkey presses can't both start a capture.
+    app.state::<OverlayState>()
+        .active
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_ok()
+}
+
+/// True while a capture is running: overlays open, or a scrolling capture going on.
+pub fn capture_in_progress(app: &AppHandle) -> bool {
+    app.state::<OverlayState>().active.load(Ordering::SeqCst)
+}
+
+/// Captures a whole monitor (the one under the pointer) or all monitors at once, without
+/// the overlay. Used by the capture options panel; in the overlay, F and A do the same.
+pub fn capture_full_screen(app: &AppHandle, which: FullScreen) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if !take_capture_lock(&app) {
+            return;
+        }
+        let cursor = app.cursor_position().ok();
+        let monitors = capture::freeze_all_monitors();
+        release_capture_lock(&app);
+        let result = monitors.and_then(|monitors| full_screen_image(&monitors, which, cursor, 0));
+        match result {
+            Ok((image, source)) => save_capture(&app, image, source),
+            Err(error) => report_failure(&app, error),
+        }
+    });
+}
+
+/// The image of one monitor or all of them. The monitor is the one under `cursor`, or
+/// `fallback` (an index into `monitors`) when the cursor position is unknown.
+fn full_screen_image(
+    monitors: &[FrozenMonitor],
+    which: FullScreen,
+    cursor: Option<PhysicalPosition<f64>>,
+    fallback: usize,
+) -> Result<(RgbaImage, CaptureSource), String> {
+    match which {
+        FullScreen::AllMonitors => {
+            let desktop = capture::desktop_bounds(monitors).ok_or("No monitors")?;
+            let image = capture::compose(monitors, desktop)?;
+            Ok((image, CaptureSource::AllMonitors { monitors: monitors.len() as u32 }))
+        }
+        FullScreen::MonitorUnderPointer => {
+            let under_cursor = cursor.and_then(|c| {
+                monitors.iter().position(|m| {
+                    let b = m.bounds();
+                    (b.x as f64..b.x as f64 + b.width as f64).contains(&c.x)
+                        && (b.y as f64..b.y as f64 + b.height as f64).contains(&c.y)
+                })
+            });
+            let monitor = monitors.get(under_cursor.unwrap_or(fallback)).ok_or("The monitor is gone")?;
+            Ok((monitor.image.clone(), CaptureSource::Monitor { name: monitor.name.clone() }))
+        }
+    }
+}
+
+fn open_overlays(app: &AppHandle, start: OverlayStart) -> Result<(), String> {
     let state = app.state::<OverlayState>();
     let monitors = capture::freeze_all_monitors()?;
     // Listed right after the freeze, while the overlays are still hidden, so the list
@@ -118,6 +196,7 @@ fn open_overlays(app: &AppHandle) -> Result<(), String> {
         ready: vec![false; monitors.len()],
         monitors,
         windows,
+        start,
         shown: false,
     });
 
@@ -262,6 +341,7 @@ pub fn overlay_session(window: WebviewWindow) -> Option<OverlayFrame> {
         desktop: capture::desktop_bounds(&session.monitors)?,
         frame_url: crate::protocol::url(&format!("frame/{}/{index}", session.id)),
         windows: session.windows.clone(),
+        start: session.start,
     })
 }
 
@@ -410,15 +490,7 @@ pub fn overlay_confirm_monitor(window: WebviewWindow, session_id: u64) {
     let cursor = app.cursor_position().ok();
     let Some(session) = finish_session(&app, session_id) else { return };
     save_in_background(app, session, move |monitors| {
-        let under_cursor = cursor.and_then(|c| {
-            monitors.iter().position(|m| {
-                let b = m.bounds();
-                (b.x as f64..b.x as f64 + b.width as f64).contains(&c.x)
-                    && (b.y as f64..b.y as f64 + b.height as f64).contains(&c.y)
-            })
-        });
-        let monitor = monitors.get(under_cursor.unwrap_or(calling_index)).ok_or("The monitor is gone")?;
-        Ok((monitor.image.clone(), CaptureSource::Monitor { name: monitor.name.clone() }))
+        full_screen_image(monitors, FullScreen::MonitorUnderPointer, cursor, calling_index)
     });
 }
 
@@ -426,11 +498,7 @@ pub fn overlay_confirm_monitor(window: WebviewWindow, session_id: u64) {
 #[tauri::command]
 pub fn overlay_confirm_all(app: AppHandle, session_id: u64) {
     let Some(session) = finish_session(&app, session_id) else { return };
-    save_in_background(app, session, |monitors| {
-        let desktop = capture::desktop_bounds(monitors).ok_or("No monitors")?;
-        let image = capture::compose(monitors, desktop)?;
-        Ok((image, CaptureSource::AllMonitors { monitors: monitors.len() as u32 }))
-    });
+    save_in_background(app, session, |monitors| full_screen_image(monitors, FullScreen::AllMonitors, None, 0));
 }
 
 /// Saves a window the user clicked in the overlay, or one of its controls when

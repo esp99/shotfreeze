@@ -1,12 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "Permissions for the app's own windows: the library, the capture overlays, editors, and the scrolling capture control.",
+  "description": "Permissions for the app's own windows: the library, the capture overlays, editors, the scrolling capture control, the capture options panel, and the countdown.",
   "windows": [
     "main",
     "overlay-*",
     "editor-*",
-    "scroll-control"
+    "scroll-control",
+    "capture-options",
+    "capture-countdown"
   ],
   "permissions": [
     "core:default"

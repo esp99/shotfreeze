@@ -6,10 +6,11 @@ use tauri::App;
 
 pub fn create_tray(app: &App) -> tauri::Result<()> {
     let new_capture = MenuItem::with_id(app, "new_capture", "New capture", true, None::<&str>)?;
+    let capture_options = MenuItem::with_id(app, "capture_options", "Capture options…", true, None::<&str>)?;
     let open_library = MenuItem::with_id(app, "open_library", "Open library", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&new_capture, &open_library, &separator, &quit])?;
+    let menu = Menu::with_items(app, &[&new_capture, &capture_options, &open_library, &separator, &quit])?;
 
     TrayIconBuilder::with_id("main-tray")
         .icon(app.default_window_icon().expect("bundle has an icon").clone())
@@ -19,6 +20,7 @@ pub fn create_tray(app: &App) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "new_capture" => crate::start_capture(app),
+            "capture_options" => crate::capture_options::open_panel(app),
             "open_library" => crate::show_main_window(app),
             "quit" => crate::editor::quit_after_saving(app),
             _ => {}

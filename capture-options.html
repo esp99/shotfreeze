@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Capture options</title>
+    <link rel="stylesheet" href="/src/capture-options.css" />
+  </head>
+  <body>
+    <form id="options">
+      <fieldset id="types">
+        <legend>Capture</legend>
+      </fieldset>
+      <fieldset id="delays">
+        <legend>Delay</legend>
+        <div id="delay-options"></div>
+      </fieldset>
+      <p id="error" class="error" hidden></p>
+      <div class="buttons">
+        <button type="button" id="cancel">Cancel</button>
+        <button type="submit" id="start" class="primary">Capture</button>
+      </div>
+    </form>
+    <script type="module" src="/src/capture-options.ts"></script>
+  </body>
+</html>

@@ -34,6 +34,9 @@ pub struct Settings {
     /// Looks the user saved in the editor's Quick styles, in the order shown.
     #[serde(deserialize_with = "value_or_default")]
     pub quick_styles: Vec<QuickStyle>,
+    /// The capture type and delay last started from the capture options panel.
+    #[serde(deserialize_with = "value_or_default")]
+    pub capture_options: CaptureOptions,
 }
 
 impl Default for Settings {
@@ -44,7 +47,50 @@ impl Default for Settings {
             after_capture: AfterCapture::default(),
             tool_styles: BTreeMap::new(),
             quick_styles: Vec::new(),
+            capture_options: CaptureOptions::default(),
         }
+    }
+}
+
+/// What the capture options panel starts. Stored as `"region"`, `"window"`, `"monitor"`,
+/// `"allMonitors"`, or `"scrolling"`. A new type (such as video) is one more variant here,
+/// one more entry in `CAPTURE_TYPES` in `src/capture-options.ts`, and one more branch in
+/// `capture_options::begin_capture`.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum CaptureType {
+    /// The usual overlay: drag a region or click a window (what the hotkey starts).
+    #[default]
+    Region,
+    /// The overlay picks windows only: hovering highlights, a click captures.
+    Window,
+    /// The whole monitor under the pointer, without the overlay.
+    Monitor,
+    /// Every monitor as one image, without the overlay.
+    AllMonitors,
+    /// The overlay in scrolling capture mode, as after pressing S.
+    Scrolling,
+}
+
+/// Options chosen in the capture options panel.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CaptureOptions {
+    #[serde(deserialize_with = "value_or_default")]
+    pub capture_type: CaptureType,
+    /// Seconds to wait before the screen freezes; 0 captures at once.
+    pub delay_seconds: u32,
+}
+
+/// The longest delay accepted, in seconds. The panel offers shorter ones.
+pub const MAX_CAPTURE_DELAY: u32 = 60;
+
+impl CaptureOptions {
+    pub fn validated(self) -> Result<CaptureOptions, String> {
+        if self.delay_seconds > MAX_CAPTURE_DELAY {
+            return Err(format!("The delay can be at most {MAX_CAPTURE_DELAY} seconds"));
+        }
+        Ok(self)
     }
 }
 
@@ -315,6 +361,41 @@ mod tests {
         assert!(AfterCapture::Copy.copies() && !AfterCapture::Copy.opens_editor());
         assert!(!AfterCapture::Edit.copies() && AfterCapture::Edit.opens_editor());
         assert!(AfterCapture::CopyAndEdit.copies() && AfterCapture::CopyAndEdit.opens_editor());
+    }
+
+    #[test]
+    fn capture_options_default_for_old_files_and_survive_saving() {
+        let old: Settings = serde_json::from_str(r#"{ "captureHotkey": "Ctrl+Shift+S" }"#).unwrap();
+        assert_eq!(old.capture_options, CaptureOptions { capture_type: CaptureType::Region, delay_seconds: 0 });
+
+        let dir = temp_config_dir("capture-options");
+        let file = SettingsFile::new(&dir);
+        let mut settings = file.load();
+        settings.capture_options = CaptureOptions { capture_type: CaptureType::AllMonitors, delay_seconds: 5 };
+        file.save(&settings).unwrap();
+        let text = fs::read_to_string(dir.join("settings.json")).unwrap();
+        assert!(text.contains(r#""captureType": "allMonitors""#) && text.contains(r#""delaySeconds": 5"#), "{text}");
+        assert_eq!(SettingsFile::new(&dir).load().capture_options, settings.capture_options);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unknown_capture_type_keeps_the_delay_and_other_settings() {
+        let settings: Settings = serde_json::from_str(
+            r#"{ "captureHotkey": "Ctrl+Shift+S", "captureOptions": { "captureType": "video", "delaySeconds": 3 } }"#,
+        )
+        .unwrap();
+        assert_eq!(settings.capture_hotkey, "Ctrl+Shift+S");
+        assert_eq!(settings.capture_options, CaptureOptions { capture_type: CaptureType::Region, delay_seconds: 3 });
+        let broken: Settings = serde_json::from_str(r#"{ "captureOptions": "soon" }"#).unwrap();
+        assert_eq!(broken.capture_options, CaptureOptions::default());
+    }
+
+    #[test]
+    fn capture_delays_are_limited() {
+        let options = |delay_seconds| CaptureOptions { capture_type: CaptureType::Window, delay_seconds };
+        assert!(options(10).validated().is_ok());
+        assert!(options(MAX_CAPTURE_DELAY + 1).validated().is_err());
     }
 
     fn red_style() -> AnnotationStyle {

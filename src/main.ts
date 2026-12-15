@@ -231,6 +231,11 @@ settingsToggle.addEventListener('click', () => {
   settingsToggle.setAttribute('aria-expanded', String(!settingsPanel.hidden));
 });
 
+element<HTMLButtonElement>('#capture-options').addEventListener('click', () => {
+  captureError.hidden = true;
+  invoke('open_capture_options');
+});
+
 element<HTMLButtonElement>('#capture-now').addEventListener('click', () => {
   captureError.hidden = true;
   invoke('capture_now');
