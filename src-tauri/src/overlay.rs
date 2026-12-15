@@ -19,7 +19,7 @@
 //! Every overlay page gets the same window size as its monitor in physical pixels, so
 //! its canvas can map one canvas pixel to one captured pixel on any display scaling.
 
-use crate::capture::{self, DesktopRect, FrozenMonitor, PixelRect};
+use crate::capture::{self, DesktopRect, FrozenMonitor};
 use image::RgbaImage;
 use crate::library::CaptureSource;
 use crate::window_list::{self, ScreenWindow};
@@ -71,6 +71,8 @@ pub struct OverlayFrame {
     x: i32,
     y: i32,
     /// Raw RGBA pixels, row by row, served by `protocol.rs`.
+    /// The smallest rectangle around all monitors. A selection can cover any part of it.
+    desktop: DesktopRect,
     frame_url: String,
     /// Every window on screen in desktop pixels, topmost first, for hover highlighting.
     /// Each overlay gets all of them, so a window spanning two monitors lights up on both.
@@ -257,6 +259,7 @@ pub fn overlay_session(window: WebviewWindow) -> Option<OverlayFrame> {
         scale_factor: monitor.scale_factor,
         x: monitor.x,
         y: monitor.y,
+        desktop: capture::desktop_bounds(&session.monitors)?,
         frame_url: crate::protocol::url(&format!("frame/{}/{index}", session.id)),
         windows: session.windows.clone(),
     })
@@ -369,22 +372,30 @@ fn run_after_capture_action(app: &AppHandle, image: RgbaImage, capture_id: &str)
     }
 }
 
-/// Saves the selected region of this overlay's monitor and closes the overlays.
+/// Saves the selected region (desktop pixels, possibly covering several monitors) and
+/// closes the overlays.
 #[tauri::command]
-pub fn overlay_confirm(window: WebviewWindow, session_id: u64, selection: PixelRect) {
-    let Some(index) = overlay_index(window.label()) else { return };
-    let app = window.app_handle().clone();
+pub fn overlay_confirm(app: AppHandle, session_id: u64, area: DesktopRect) {
     let Some(session) = finish_session(&app, session_id) else { return };
     save_in_background(app, session, move |monitors| {
-        let monitor = monitors.get(index).ok_or("The monitor is gone")?;
-        let image = capture::crop(&monitor.image, selection)?;
-        let source = CaptureSource::Region {
-            monitor: monitor.name.clone(),
-            x: monitor.x + selection.x as i32,
-            y: monitor.y + selection.y as i32,
-        };
-        Ok((image, source))
+        let image = capture::compose(monitors, area)?;
+        Ok((image, region_source(monitors, area)))
     });
+}
+
+/// Describes a region for the metadata, naming every monitor it covers from left to right.
+fn region_source(monitors: &[FrozenMonitor], area: DesktopRect) -> CaptureSource {
+    let mut covered: Vec<&FrozenMonitor> =
+        monitors.iter().filter(|m| m.bounds().intersection(&area).is_some()).collect();
+    covered.sort_by_key(|m| (m.x, m.y));
+    let mut names = covered.into_iter().map(|m| m.name.clone());
+    CaptureSource::Region {
+        // `next` takes the first name; `collect` gathers what is left.
+        monitor: names.next().unwrap_or_default(),
+        other_monitors: names.collect(),
+        x: area.x,
+        y: area.y,
+    }
 }
 
 /// Saves the whole monitor under the pointer.
@@ -441,21 +452,14 @@ pub fn overlay_confirm_window(app: AppHandle, session_id: u64, window: usize, co
 }
 
 /// Starts a scrolling capture of `area` (a selected region or the hovered window, in
-/// desktop pixels). The area is cut to the monitor that holds its centre, because the
-/// grabs come from one monitor. The overlays close, but the capture lock stays taken
+/// desktop pixels). The area is cut to the monitor that holds most of it, because
+/// the grabs come from one monitor. The overlays close, but the capture lock stays taken
 /// until the scrolling capture ends (see `scroll_capture.rs`).
 #[tauri::command]
 pub fn overlay_scroll_capture(app: AppHandle, session_id: u64, area: DesktopRect) {
     let Some(session) = take_session(&app, session_id) else { return };
     hide_overlays_and_drop_session(&app);
-    let centre_x = area.x as i64 + area.width as i64 / 2;
-    let centre_y = area.y as i64 + area.height as i64 / 2;
-    let monitor = session.monitors.iter().find(|m| {
-        let b = m.bounds();
-        (b.x as i64..b.x as i64 + b.width as i64).contains(&centre_x)
-            && (b.y as i64..b.y as i64 + b.height as i64).contains(&centre_y)
-    });
-    let target = monitor.and_then(|monitor| {
+    let target = capture::monitor_with_most_of(&session.monitors, &area).and_then(|monitor| {
         let region = area.intersection(&monitor.bounds())?;
         Some(crate::scroll_capture::ScrollTarget {
             monitor_name: monitor.name.clone(),
@@ -478,5 +482,31 @@ pub fn overlay_cancel(app: AppHandle, session_id: u64) {
     let current = app.state::<OverlayState>().inner().session.lock().unwrap().as_ref().map(|s| s.id);
     if current == Some(session_id) {
         end_session(&app);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn monitor(name: &str, x: i32, y: i32) -> FrozenMonitor {
+        FrozenMonitor { name: name.into(), x, y, scale_factor: 1.0, image: RgbaImage::new(20, 10) }
+    }
+
+    #[test]
+    fn region_source_names_every_monitor_it_covers() {
+        let monitors = [monitor("primary", 0, 0), monitor("left", -20, 0), monitor("right", 20, 0)];
+        let source = region_source(&monitors, DesktopRect { x: -3, y: 2, width: 8, height: 4 });
+        assert_eq!(
+            source,
+            CaptureSource::Region {
+                monitor: "left".into(),
+                other_monitors: vec!["primary".into()],
+                x: -3,
+                y: 2
+            }
+        );
+        let json = serde_json::to_string(&region_source(&monitors, DesktopRect { x: 1, y: 2, width: 8, height: 4 })).unwrap();
+        assert_eq!(json, r#"{"kind":"region","monitor":"primary","x":1,"y":2}"#, "unchanged for one monitor");
     }
 }

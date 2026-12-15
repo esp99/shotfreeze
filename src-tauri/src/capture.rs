@@ -33,7 +33,7 @@ impl FrozenMonitor {
 }
 
 /// A rectangle in a frozen frame's pixel coordinates (top-left origin).
-#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PixelRect {
     pub x: u32,
     pub y: u32,
@@ -138,14 +138,27 @@ pub fn desktop_bounds(monitors: &[FrozenMonitor]) -> Option<DesktopRect> {
     Some(DesktopRect { x: left, y: top, width: (right - left as i64) as u32, height: (bottom - top as i64) as u32 })
 }
 
+/// The monitor showing the largest part of `rect`, or `None` if no monitor shows any of it.
+pub fn monitor_with_most_of<'a>(monitors: &'a [FrozenMonitor], rect: &DesktopRect) -> Option<&'a FrozenMonitor> {
+    // `'a` (a lifetime) says the returned reference points into `monitors`, so it stays
+    // valid as long as that list does.
+    monitors
+        .iter()
+        .filter_map(|m| m.bounds().intersection(rect).map(|part| (part.width as u64 * part.height as u64, m)))
+        .max_by_key(|(area, _)| *area)
+        .map(|(_, monitor)| monitor)
+}
+
 /// Builds the image of a desktop rectangle from the frozen monitors, for selections that
 /// cross monitor edges (all monitors, or a window spanning two of them).
 ///
 /// The rectangle is first clipped to the desktop. Parts that no monitor covers, such as
-/// the gap beside a smaller monitor, stay transparent.
+/// the gap beside a smaller monitor, stay transparent. A rectangle that lies entirely in
+/// such a gap is an error, because there is nothing to capture.
 pub fn compose(monitors: &[FrozenMonitor], rect: DesktopRect) -> Result<RgbaImage, String> {
     let area = desktop_bounds(monitors)
         .and_then(|desktop| desktop.intersection(&rect))
+        .filter(|area| monitors.iter().any(|m| m.bounds().intersection(area).is_some()))
         .ok_or_else(|| format!("Selection {rect:?} is outside every monitor"))?;
     let mut output = RgbaImage::new(area.width, area.height);
     for monitor in monitors {
@@ -216,6 +229,51 @@ mod tests {
     fn compose_rejects_rectangles_off_the_desktop() {
         let monitors = [monitor_at(0, 0, 30, 15)];
         assert!(compose(&monitors, DesktopRect { x: 40, y: 0, width: 5, height: 5 }).is_err());
+    }
+
+    #[test]
+    fn compose_region_over_offset_monitors_leaves_both_gaps_transparent() {
+        // The left monitor is smaller and sits 6 pixels lower, so a region across the seam
+        // has a gap above the left monitor and another one below it.
+        let monitors = [monitor_at(-20, 6, 20, 10), monitor_at(0, 0, 30, 24)];
+        let rect = DesktopRect { x: -8, y: 2, width: 18, height: 20 };
+        let image = compose(&monitors, rect).unwrap();
+        assert_eq!(image.dimensions(), (18, 20));
+        for (px, py, pixel) in image.enumerate_pixels() {
+            let (x, y) = (rect.x + px as i32, rect.y + py as i32);
+            let covered = x >= 0 || (6..16).contains(&y);
+            let expected = if covered { [x as u8, y as u8, 1, 255] } else { [0, 0, 0, 0] };
+            assert_eq!(pixel.0, expected, "desktop pixel {x},{y}");
+        }
+    }
+
+    #[test]
+    fn compose_region_over_three_monitors_with_a_hole_between_them() {
+        // Two monitors side by side with a third above the right one: the top left is a gap.
+        let monitors = [monitor_at(0, 0, 10, 10), monitor_at(-12, 0, 12, 8), monitor_at(0, -9, 10, 9)];
+        let rect = DesktopRect { x: -5, y: -4, width: 9, height: 14 };
+        let image = compose(&monitors, rect).unwrap();
+        assert_eq!(image.dimensions(), (9, 14));
+        assert_eq!(image.get_pixel(0, 0).0, [0, 0, 0, 0], "gap above the left monitor");
+        assert_eq!(image.get_pixel(5, 0).0, [0, (-4i32) as u8, 1, 255]);
+        assert_eq!(image.get_pixel(0, 4).0, [(-5i32) as u8, 0, 1, 255]);
+        assert_eq!(image.get_pixel(0, 12).0, [0, 0, 0, 0], "gap below the shorter left monitor");
+        assert_eq!(image.get_pixel(5, 12).0, [0, 8, 1, 255]);
+    }
+
+    #[test]
+    fn compose_rejects_rectangles_entirely_in_a_gap() {
+        let monitors = [monitor_at(-20, 0, 20, 10), monitor_at(0, 0, 30, 15)];
+        assert!(compose(&monitors, DesktopRect { x: -9, y: 11, width: 5, height: 3 }).is_err());
+    }
+
+    #[test]
+    fn monitor_with_most_of_picks_the_larger_part() {
+        let monitors = [monitor_at(-20, 0, 20, 10), monitor_at(0, 0, 30, 15)];
+        let x_of = |rect| monitor_with_most_of(&monitors, &rect).map(|m| m.x);
+        assert_eq!(x_of(DesktopRect { x: -6, y: 0, width: 10, height: 5 }), Some(-20));
+        assert_eq!(x_of(DesktopRect { x: -4, y: 0, width: 10, height: 5 }), Some(0));
+        assert_eq!(x_of(DesktopRect { x: -9, y: 11, width: 5, height: 3 }), None);
     }
 
     fn numbered_image() -> RgbaImage {
