@@ -15,7 +15,7 @@ mod tray;
 mod window_list;
 
 use hotkey::HotkeyStatus;
-use library::{CaptureLibrary, CaptureMetadata};
+use library::{CaptureLibrary, CaptureMetadata, StaleThumbnail};
 use settings::{AfterCapture, Settings, SettingsFile};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
@@ -112,9 +112,42 @@ fn load_edits(state: State<AppState>, id: String) -> Result<Option<serde_json::V
     state.library.load_edits(&id)
 }
 
+/// Saves an editor's edits, then tells the library page, which draws the capture's
+/// thumbnail with them (TASK-22). The editor does not wait for that.
 #[tauri::command]
-fn save_edits(state: State<AppState>, id: String, edits: serde_json::Value) -> Result<(), String> {
-    state.library.save_edits(&id, &edits)
+fn save_edits(app: AppHandle, state: State<AppState>, id: String, edits: serde_json::Value) -> Result<(), String> {
+    state.library.save_edits(&id, &edits)?;
+    if let Ok(Some(revision)) = state.library.edits_revision(&id) {
+        let _ = app.emit_to("main", "edits-saved", StaleThumbnail { id, revision });
+    }
+    Ok(())
+}
+
+/// The edited captures whose thumbnails still need drawing with their edits.
+#[tauri::command]
+fn stale_thumbnails(state: State<AppState>) -> Result<Vec<StaleThumbnail>, String> {
+    state.library.stale_thumbnails()
+}
+
+/// Headers of `save_thumbnail`: which capture, and which revision of its edits was drawn.
+const CAPTURE_ID_HEADER: &str = "capture-id";
+const EDITS_REVISION_HEADER: &str = "edits-revision";
+
+/// Saves a thumbnail the library page drew with the capture's edits. The PNG comes as
+/// the raw body; without one (all edits removed) the thumbnail is made from the original
+/// again. Returns false when the edits changed in the meantime and nothing was saved.
+/// Async, so a large original is decoded off the main thread.
+#[tauri::command]
+async fn save_thumbnail(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<bool, String> {
+    let header = |name: &str| request.headers().get(name).and_then(|value| value.to_str().ok());
+    let id = header(CAPTURE_ID_HEADER).ok_or("No capture was named")?;
+    let revision = header(EDITS_REVISION_HEADER).ok_or("No edits revision was given")?;
+    let png = match request.body() {
+        tauri::ipc::InvokeBody::Raw(_) => Some(export::png_body(&request)?),
+        tauri::ipc::InvokeBody::Json(_) => None,
+    };
+    let saved = app.state::<AppState>().library.save_edited_thumbnail(id, revision, png)?;
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -274,6 +307,8 @@ fn main() {
             scroll_capture::scroll_capture_request,
             load_edits,
             save_edits,
+            stale_thumbnails,
+            save_thumbnail,
             library_folder,
             capture_now,
             get_hotkey_status,

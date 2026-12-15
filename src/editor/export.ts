@@ -1,4 +1,5 @@
-// Flattens a capture and its annotations into one image, for Copy and Export (TASK-14).
+// Flattens a capture and its annotations into one image, for Copy and Export (TASK-14),
+// and, scaled down, for the library thumbnail of an edited capture (TASK-22).
 //
 // The editor view and the export draw annotations through the same function
 // (render.ts), in image pixels. Export simply does it on a canvas the size of the
@@ -43,6 +44,15 @@ export function exportArea(imageSize: Size, crop?: Box): ExportArea {
   return { x, y, width, height };
 }
 
+/** The pixel size of an image of `area` scaled down so its longest side is at most
+ * `maxSide`. Smaller images keep their size. Matches `make_thumbnail` in library.rs. */
+export function scaledSize(area: Size, maxSide: number): Size {
+  const longest = Math.max(area.width, area.height);
+  if (longest <= maxSide) return { width: area.width, height: area.height };
+  const scale = maxSide / longest;
+  return { width: Math.max(1, Math.round(area.width * scale)), height: Math.max(1, Math.round(area.height * scale)) };
+}
+
 /** An image that can be drawn on a canvas and knows its pixel size (an HTMLImageElement
  * after it has loaded, an ImageBitmap, or another canvas). */
 export type ExportSource = CanvasImageSource & { width: number; height: number };
@@ -59,25 +69,46 @@ function sourceSize(source: ExportSource): Size {
 /**
  * Draws the original at its native resolution with the annotations on top, cut to
  * `crop` (in image pixels) when given, and returns the new canvas. The original image
- * is only read, never changed.
+ * is only read, never changed. With `maxSide` the result is scaled down so its longest
+ * side is at most that many pixels (a thumbnail), drawn the way the editor draws a
+ * zoomed-out view.
  */
 export function renderEditedImage(
   original: ExportSource,
   annotations: readonly Annotation[],
   crop?: Box,
+  maxSide = Infinity,
 ): HTMLCanvasElement {
+  return drawEditedImage(document.createElement('canvas'), original, annotations, crop, maxSide);
+}
+
+/** Does the drawing for `renderEditedImage` on a canvas it sizes. Also takes an
+ * OffscreenCanvas, which web workers have instead of canvas elements. */
+export function drawEditedImage<C extends HTMLCanvasElement | OffscreenCanvas>(
+  canvas: C,
+  original: ExportSource,
+  annotations: readonly Annotation[],
+  crop?: Box,
+  maxSide = Infinity,
+): C {
   const area = exportArea(sourceSize(original), crop);
-  const canvas = document.createElement('canvas');
-  canvas.width = area.width;
-  canvas.height = area.height;
+  const size = scaledSize(area, maxSide);
+  const scaled = size.width !== area.width || size.height !== area.height;
+  canvas.width = size.width;
+  canvas.height = size.height;
   // On the CPU, like the editor canvas (dom.ts), so both draw exactly the same pixels.
-  const context = canvas.getContext('2d', { willReadFrequently: true });
+  // Both kinds of canvas have the same drawing functions, so render.ts can treat an
+  // OffscreenCanvas's context as a page canvas's (`as` only tells TypeScript so).
+  const context = canvas.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D | null;
   if (!context) throw new Error('Could not create a canvas to export into');
   // Shift image space so the crop's top-left corner lands on the canvas's (0, 0); the
   // canvas itself clips everything outside the crop.
+  context.scale(size.width / area.width, size.height / area.height);
   context.translate(-area.x, -area.y);
-  // One canvas pixel per image pixel, so no smoothing is ever needed for the original.
-  context.imageSmoothingEnabled = false;
+  // One canvas pixel per image pixel, so no smoothing is needed for the original unless
+  // it is scaled down.
+  context.imageSmoothingEnabled = scaled;
+  context.imageSmoothingQuality = 'high';
   context.drawImage(original, 0, 0);
   // Annotations may draw with smoothing (e.g. scaled pixel blocks); give them the default.
   context.imageSmoothingEnabled = true;

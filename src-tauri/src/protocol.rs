@@ -4,7 +4,9 @@
 //!
 //! - `frame/<session>/<monitor>`: a frozen monitor frame for the overlay, as raw RGBA
 //!   bytes. Skipping PNG encoding keeps the delay between hotkey and overlay short.
-//! - `thumbnail/<capture id>`: the library thumbnail (PNG).
+//! - `thumbnail/<capture id>`: the library thumbnail (PNG). The library page adds
+//!   `?v=<revision>` after an edited thumbnail was saved, so the WebView loads the new
+//!   picture instead of the one it remembers for the old URL; the query is ignored here.
 //! - `original/<capture id>`: the untouched capture (PNG).
 //!
 //! WebView2 on Windows reaches custom protocols as `http://<scheme>.localhost/...`.
@@ -40,8 +42,7 @@ pub fn handle(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> 
                 .ok_or((StatusCode::NOT_FOUND, "No such frame".to_string()))
         }
         ["thumbnail", id] => library
-            .thumbnail_path(id)
-            .and_then(|path| fs::read(path).map_err(|e| e.to_string()))
+            .thumbnail_png(id)
             .map(|bytes| (bytes, "image/png"))
             .map_err(|error| (StatusCode::NOT_FOUND, error)),
         ["original", id] => library

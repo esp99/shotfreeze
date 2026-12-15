@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { type CaptureMetadata, describeSource } from './captures';
 import { showContextMenu } from './context-menu';
+import { type StaleThumbnail, ThumbnailUpdater } from './thumbnails';
 
 interface HotkeyStatus {
   shortcut: string;
@@ -32,6 +33,17 @@ const protocolUrl = await invoke<string>('snapshot_protocol_url');
 // Cards are kept by capture ID and reused when the library refreshes, so existing
 // thumbnails don't reload and flicker each time a new capture arrives.
 const cards = new Map<string, HTMLLIElement>();
+
+/** The thumbnail's address. After an edited thumbnail was saved, `revision` makes the
+ * address new, so the WebView loads the new picture instead of reusing the old one. */
+const thumbnailUrl = (id: string, revision?: string) =>
+  `${protocolUrl}thumbnail/${id}${revision ? `?v=${encodeURIComponent(revision)}` : ''}`;
+
+// Draws the thumbnails of edited captures with their edits (TASK-22) and shows them.
+const thumbnails = new ThumbnailUpdater(protocolUrl, (id, revision) => {
+  const image = cards.get(id)?.querySelector<HTMLImageElement>('.thumbnail img');
+  if (image) image.src = thumbnailUrl(id, revision);
+});
 
 function showHotkeyStatus(status: HotkeyStatus) {
   hotkeyInput.value = status.shortcut;
@@ -116,11 +128,13 @@ function createCard(capture: CaptureMetadata): HTMLLIElement {
   open.className = 'thumbnail';
   open.title = 'Open in editor';
   const image = document.createElement('img');
-  image.src = `${protocolUrl}thumbnail/${capture.id}`;
+  image.src = thumbnailUrl(capture.id);
   image.alt = '';
   // Only load thumbnails as they scroll into view, decoding off the main thread.
   image.loading = 'lazy';
   image.decoding = 'async';
+  // The capture's size reserves the space; a crop can give the thumbnail another shape,
+  // which `object-fit` in styles.css shows whole.
   image.width = capture.width;
   image.height = capture.height;
   open.append(image);
@@ -203,6 +217,8 @@ async function refreshCaptures() {
       return card;
     }),
   );
+  // Edited captures whose thumbnail does not show their latest edits yet.
+  thumbnails.schedule(await invoke<StaleThumbnail[]>('stale_thumbnails'));
 }
 
 hotkeyForm.addEventListener('submit', async (event) => {
@@ -241,6 +257,7 @@ await listen('library-changed', () => {
   captureError.hidden = true;
   refreshCaptures().catch(showCaptureError);
 });
+await listen<StaleThumbnail>('edits-saved', (event) => thumbnails.schedule([event.payload]));
 await listen<string>('capture-failed', (event) => showCaptureError(event.payload));
 
 libraryFolder.textContent = await invoke<string>('library_folder');
