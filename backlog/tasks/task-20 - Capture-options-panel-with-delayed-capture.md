@@ -1,9 +1,10 @@
 ---
 id: TASK-20
 title: Capture options panel with delayed capture
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-05T10:57:12Z'
+updated_date: '2026-12-15T00:01:13Z'
 labels:
   - capture
 dependencies:
@@ -31,3 +32,9 @@ The owner wants a small helper for choosing a capture type before capturing, rat
 - [ ] #5 The last used options are remembered between sessions
 - [ ] #6 The capture hotkey still starts an immediate region capture
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-15: delegated to a sub-agent in its own worktree; parent reviews and merges.
+<!-- SECTION:NOTES:END -->

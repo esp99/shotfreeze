@@ -1,9 +1,10 @@
 ---
 id: TASK-17
 title: Decide how to build the Chrome full-page capture extension
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-05T07:48:43Z'
+updated_date: '2026-12-15T00:01:12Z'
 labels:
   - browser
 milestone: m-4
@@ -25,3 +26,9 @@ Edge can screenshot an entire page including the parts below the fold. Chrome ne
 - [ ] #2 A prototype captures a long page in Chrome, including lazy-loaded content and fixed headers handled sensibly
 - [ ] #3 Follow-up implementation tasks are created
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-15: delegated to a sub-agent in its own worktree; parent reviews and merges.
+<!-- SECTION:NOTES:END -->
