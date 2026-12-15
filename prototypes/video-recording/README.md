@@ -10,9 +10,9 @@ video-recording-prototype <x> <y> <w> <h> <seconds> <out.mp4> [--fragmented] [--
 
 The rectangle is in physical desktop pixels. `--fragmented` writes fragmented MP4 (survives a crash), `--software` turns off the GPU encoder.
 
-Results on 2026-12-15 (GTX 1650 + UHD 630, DISPLAY4 at 100%, DISPLAY1 at 150%), playback checked in headless Edge:
+Results on 2026-12-15 (GTX 1650 + UHD 630; both monitors were at 100% scaling, so a scaled monitor is still untested), playback checked in headless Edge:
 
-- 800x600 region, 1920x1080 monitor, and the 150% monitor at -1920,0: correct size and content, 5 s, H.264 + AAC.
+- 800x600 region, 1920x1080 monitor, and the left monitor at -1920,0 (negative coordinates): correct size and content, 5 s, H.264 + AAC.
 - Hardware encoder: about 40-50% of one core at 1080p30, no late frames once running. Software encoder: 130% of a core and 118 of 149 frames late at 1080p30, so it is only a fallback for small regions.
 - Windows sends frames only when the screen changes (6 of 149 on a still screen); a fixed 30 fps clock repeats the last frame.
 - Loopback sends no packets while nothing plays; the prototype pads with silence to keep the sound in step.

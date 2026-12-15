@@ -4,6 +4,7 @@ title: 'Recording engine: record a region of one monitor to MP4'
 status: To Do
 assignee: []
 created_date: '2026-12-14T23:58:20Z'
+updated_date: '2026-12-15T00:19:38Z'
 labels:
   - video
 milestone: m-5
@@ -34,3 +35,9 @@ First building block of video recording (TASK-18, decision-2). A Rust module rec
 - [ ] #6 Starting fails with a clear error when the region crosses monitors, has no area, or the encoder or audio device cannot start; stop always finishes the file
 - [ ] #7 Timing and audio padding logic have unit tests; cargo test passes
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-15: both monitors were at 100% scaling when the prototype ran; set one monitor to 150% before checking AC #1.
+<!-- SECTION:NOTES:END -->
