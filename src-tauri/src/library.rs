@@ -50,7 +50,15 @@ pub enum CaptureSource {
     Window { title: String },
     /// A region selected in the overlay. `x` and `y` are its top-left corner in
     /// physical desktop pixels, so captures from the same spot can be compared.
-    Region { monitor: String, x: i32, y: i32 },
+    /// When the region covers several monitors, `monitor` is the leftmost and
+    /// `otherMonitors` lists the rest. Captures from before that was possible lack the field.
+    Region {
+        monitor: String,
+        #[serde(rename = "otherMonitors", default, skip_serializing_if = "Vec::is_empty")]
+        other_monitors: Vec<String>,
+        x: i32,
+        y: i32,
+    },
     /// A scrolling capture of a region (see `scroll_capture.rs`); `x` and `y` as for `Region`.
     Scrolling { monitor: String, x: i32, y: i32 },
 }
@@ -506,7 +514,12 @@ mod tests {
     fn region_source_round_trips_through_metadata() {
         let temp = tempfile::tempdir().unwrap();
         let library = CaptureLibrary::open(temp.path().to_path_buf()).unwrap();
-        let source = CaptureSource::Region { monitor: r"\\.\DISPLAY1".into(), x: -1500, y: 40 };
+        let source = CaptureSource::Region {
+            monitor: r"\\.\DISPLAY1".into(),
+            other_monitors: Vec::new(),
+            x: -1500,
+            y: 40,
+        };
         let saved = library.save_capture(&test_image(), source.clone()).unwrap();
         assert_eq!(library.get_capture(&saved.id).unwrap().source, source);
     }
