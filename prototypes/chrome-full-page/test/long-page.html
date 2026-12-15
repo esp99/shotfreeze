@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Long test page</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 60px 0 40px; font: 16px/80px "Segoe UI", sans-serif; background: #fff; }
+  #header { position: fixed; top: 0; left: 0; right: 0; height: 60px; background: rgb(200, 0, 120); z-index: 2; }
+  #banner { position: fixed; bottom: 0; left: 0; right: 0; height: 40px; background: rgb(240, 140, 0); z-index: 2; }
+  #hero { height: 50vh; background: rgb(120, 80, 200); }
+  .section { position: sticky; top: 60px; height: 50px; background: rgb(0, 150, 80); z-index: 1; }
+  .row { position: relative; height: 80px; border-bottom: 1px solid #ccc; padding-left: 240px; }
+  .row i { position: absolute; top: 20px; width: 16px; height: 40px; }
+  .row img { position: absolute; right: 40px; top: 10px; width: 60px; height: 60px; background: #eee; }
+  body.inner { height: 100vh; overflow: hidden; }
+  body.inner #scroller { height: 100%; overflow: auto; }
+</style>
+<body>
+<div id="header"></div>
+<div id="scroller"><div id="hero"></div></div>
+<div id="banner"></div>
+<script>
+  // Each row carries its number as text and as a bar code that check.py reads: a blue marker,
+  // then nine bits (black = 1). Every tenth row has an image; they load only near the screen,
+  // half by loading="lazy" and half by an IntersectionObserver. Options: ?rows=300&inner=1
+  const options = new URLSearchParams(location.search);
+  document.body.classList.toggle("inner", options.has("inner"));
+  const scroller = document.getElementById("scroller");
+  const observer = new IntersectionObserver((entries) => {
+    for (const { target, isIntersecting } of entries) if (isIntersecting) { target.src = target.dataset.src; observer.unobserve(target); }
+  });
+  const rows = Number(options.get("rows") ?? 300);
+  for (let n = 1; n <= rows; n++) {
+    if (n % 100 === 1) scroller.insertAdjacentHTML("beforeend", '<div class="section"></div>');
+    const row = document.createElement("div");
+    row.className = "row";
+    row.textContent = `Row ${n}`;
+    const colours = ["rgb(0,90,200)"];
+    for (let bit = 8; bit >= 0; bit--) colours.push((n >> bit) & 1 ? "#000" : "#fff");
+    colours.forEach((colour, i) => {
+      const cell = document.createElement("i");
+      cell.style.cssText = `left:${20 + i * 16}px;background:${colour}`;
+      row.append(cell);
+    });
+    if (n % 10 === 0) {
+      const image = new Image();
+      if (n % 20) { image.loading = "lazy"; image.src = `img/${n}.svg`; }
+      else { image.dataset.src = `img/${n}.svg`; observer.observe(image); }
+      row.append(image);
+    }
+    scroller.append(row);
+  }
+</script>
