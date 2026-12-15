@@ -30,7 +30,7 @@ use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Webview
 pub const PANEL_LABEL: &str = "capture-options";
 pub const COUNTDOWN_LABEL: &str = "capture-countdown";
 /// Size of the panel and the countdown window in logical pixels (scaled with the monitor).
-const PANEL_SIZE: (f64, f64) = (380.0, 420.0);
+const PANEL_SIZE: (f64, f64) = (380.0, 410.0);
 const COUNTDOWN_SIZE: (f64, f64) = (280.0, 64.0);
 /// Gap between the countdown window and the edges of the work area, in logical pixels.
 const COUNTDOWN_MARGIN: f64 = 16.0;
