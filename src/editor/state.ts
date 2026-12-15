@@ -7,8 +7,9 @@ import { effectiveCrop, fullImageBox } from './crop.ts';
 import type { BoxHandle, Handle } from './geometry.ts';
 import { type History, createHistory } from './history.ts';
 import * as labelTools from './label-tools.ts';
-import { type Annotation, type Box, DEFAULT_STYLE, type EditsDocument, type Point, type Style, emptyDocument, findAnnotation, styleFor } from './model.ts';
+import { type Annotation, type Box, DEFAULT_STYLE, type EditsDocument, type Point, type Style, emptyDocument, styleFor } from './model.ts';
 import type { QuickStyle } from './quick-styles.ts';
+import { annotationsWithIds } from './selection.ts';
 import type { Size, Viewport } from './viewport.ts';
 
 /** Size of the selection handles, in CSS pixels. */
@@ -26,8 +27,12 @@ export type DrawingTool = Exclude<Tool, 'select' | 'crop' | labelTools.LabelTool
  * the last pointer position, so pressing or releasing Shift mid-drag can redo the shape. */
 export type Gesture =
   | { kind: 'pan'; last: Point }
-  | { kind: 'move'; original: Annotation; start: Point }
-  | { kind: 'resize'; original: Annotation; handle: Handle; last?: Point }
+  /** Moves the selected annotations (`ids`). `ifClicked` is the selection to make when the
+   * button is released without dragging, for presses whose meaning depends on that. */
+  | { kind: 'move'; ids: readonly string[]; start: Point; ifClicked?: readonly string[]; dragged: boolean }
+  /** Draws a rectangle that selects what it touches, on top of the selection `before`. */
+  | { kind: 'marquee'; start: Point; end: Point; before: readonly string[] }
+  | { kind: 'resize'; original: Annotation; handle: Handle; start: Point; last?: Point }
   | { kind: 'draw'; template: Annotation; start: Point; last?: Point }
   /** Text, callout, or step tool: acts when the button is released (see label-tools.ts). */
   | { kind: 'place'; template: labelTools.LabelTemplate; start: Point; dragged: boolean }
@@ -48,8 +53,9 @@ interface EditorState {
   /** An edit in progress (dragging, picking a colour). Shown, but not yet an undo step.
    * Set by pointer.ts and toolbar.ts while editing; cleared by edits.ts on commit. */
   draft: EditsDocument | null;
-  /** The selected annotation. Changed by edits.ts (`select`) and text-editing.ts. */
-  selectedId: string | null;
+  /** The ids of the selected annotations, in the order they were selected. Changed by
+   * edits.ts (`select`) and text-editing.ts. */
+  selectedIds: readonly string[];
   /** The active tool. Changed by toolbar.ts (`setTool`). */
   tool: Tool;
   /**
@@ -93,7 +99,7 @@ export const state: EditorState = {
   imageSize: { width: 1, height: 1 },
   history: createHistory(emptyDocument()),
   draft: null,
-  selectedId: null,
+  selectedIds: [],
   tool: 'select',
   cropEdit: null,
   defaultStyle: DEFAULT_STYLE,
@@ -112,7 +118,10 @@ export const state: EditorState = {
 export const currentDocument = () => labelTools.withTextEdit(state.draft ?? state.history.present, state.textEdit);
 /** The style the tool drawing `kind` gives its next annotation. */
 export const toolStyle = (kind: string): Style => state.toolStyles[kind] ?? styleFor(kind, state.defaultStyle);
-export const selectedAnnotation = () => findAnnotation(currentDocument(), state.selectedId);
+/** The selected annotations as shown, in the order they were selected. */
+export const selectedAnnotations = () => annotationsWithIds(currentDocument(), state.selectedIds);
+/** The selected annotation when it is the only one. Only then are there handles to resize it. */
+export const onlySelectedAnnotation = () => (state.selectedIds.length === 1 ? selectedAnnotations()[0] : undefined);
 export const pixelRatio = () => window.devicePixelRatio || 1;
 /** The applied crop, or the whole image when there is none. */
 export const appliedCrop = () => effectiveCrop(state.imageSize, currentDocument().crop);
