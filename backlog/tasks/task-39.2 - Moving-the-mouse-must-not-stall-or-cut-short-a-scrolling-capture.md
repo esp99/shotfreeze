@@ -1,11 +1,11 @@
 ---
 id: TASK-39.2
 title: Moving the mouse must not stall or cut short a scrolling capture
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-22T18:10:50Z'
-updated_date: '2026-12-22T18:57:47Z'
+updated_date: '2026-12-22T20:51:46Z'
 labels:
   - capture
 milestone: m-3
@@ -26,13 +26,13 @@ The pointer counts as parked only on one exact pixel, 4 px from the left edge of
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Moving the mouse a little during a capture pauses it for at most about a second, after which it goes on without the user pointing anywhere
-- [ ] #2 Wheel input is never sent while the pointer is over the control bar, also when the bar lies inside the area (maximised window)
-- [ ] #3 While the pointer is over the bar's buttons the app does not move it, and Stop and Cancel work on the first click
-- [ ] #4 An Explorer folder is captured to its end after the pointer was moved onto the list halfway
-- [ ] #5 With the pointer outside the area and the bar the capture stays paused and the bar says how to go on
-- [ ] #6 After the capture the pointer is back where it was before, unless the user moved it
-- [ ] #7 Unit tests cover the decision for each pointer place: parked, bar text, bar buttons, area, elsewhere, and a bar inside the area
+- [x] #1 Moving the mouse a little during a capture pauses it for at most about a second, after which it goes on without the user pointing anywhere
+- [x] #2 Wheel input is never sent while the pointer is over the control bar, also when the bar lies inside the area (maximised window)
+- [x] #3 While the pointer is over the bar's buttons the app does not move it, and Stop and Cancel work on the first click
+- [x] #4 An Explorer folder is captured to its end after the pointer was moved onto the list halfway
+- [x] #5 With the pointer outside the area and the bar the capture stays paused and the bar says how to go on
+- [x] #6 After the capture the pointer is back where it was before, unless the user moved it
+- [x] #7 Unit tests cover the decision for each pointer place: parked, bar text, bar buttons, area, elsewhere, and a bar inside the area
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -53,3 +53,9 @@ The pointer counts as parked only on one exact pixel, 4 px from the left edge of
 <!-- SECTION:NOTES:BEGIN -->
 Part A, 2026-12-22, old code, seen live: (1) pointer moved 10 px along the bar: paused until the pointer was on the area. (2) Maximised window: ended after two unchanged steps and saved 1932 of about 8750 px. (3) Pointer moved onto an Explorer list: 2546 px saved, rows missing inside; the gaps have their own cause, TASK-39.8.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+A hand on the mouse pauses the capture for 0.4 to 0.8 s instead of stopping it. Live round on commit 8d00d77, both monitors at 100% (docs/scrolling-test-plan.md): maximised window complete with the pointer along the bar, Stop 20 of 20, Cancel 3 of 3.
+<!-- SECTION:FINAL_SUMMARY:END -->

@@ -1,11 +1,11 @@
 ---
 id: TASK-39.3
 title: 'Scrolling by hand: say which way to scroll and recover after losing the place'
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-22T18:10:52Z'
-updated_date: '2026-12-22T18:57:48Z'
+updated_date: '2026-12-22T20:51:47Z'
 labels:
   - capture
 milestone: m-3
@@ -27,10 +27,10 @@ The stitcher only looks for content that moved up (scroll_stitch.rs:312, shifts 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Scrolling up a little during a capture by hand is not reported as too fast, and scrolling down again goes on without a gap or repeated rows
-- [ ] #2 When the place is lost the bar says whether to scroll up or down whenever the frame overlaps captured content, and otherwise to go back to the last part captured
-- [ ] #3 Going back past the captured end and then down again continues the image without a gap or repeated rows
-- [ ] #4 Unit tests on made-up frames cover a frame above the last one, overshoot and recovery, and a jump too far down
+- [x] #1 Scrolling up a little during a capture by hand is not reported as too fast, and scrolling down again goes on without a gap or repeated rows
+- [x] #2 When the place is lost the bar says whether to scroll up or down whenever the frame overlaps captured content, and otherwise to go back to the last part captured
+- [x] #3 Going back past the captured end and then down again continues the image without a gap or repeated rows
+- [x] #4 Unit tests on made-up frames cover a frame above the last one, overshoot and recovery, and a jump too far down
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -48,3 +48,9 @@ The stitcher only looks for content that moved up (scroll_stitch.rs:312, shifts 
 <!-- SECTION:NOTES:BEGIN -->
 Part A, 2026-12-22, old code, seen live: one notch up gives Lost the place; after overshooting upwards the bar keeps saying so while the user scrolls down, until the last frame fits again.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+By hand, the bar names the right direction and the image goes on without a gap or repeat after scrolling up, too fast, and waiting. Checked live on commit 8d00d77.
+<!-- SECTION:FINAL_SUMMARY:END -->

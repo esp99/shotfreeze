@@ -1,11 +1,11 @@
 ---
 id: TASK-39.1
 title: Clear hints and a reliable control bar for scrolling capture
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-22T18:10:48Z'
-updated_date: '2026-12-22T18:12:36Z'
+updated_date: '2026-12-22T20:51:45Z'
 labels:
   - capture
 milestone: m-3
@@ -33,7 +33,7 @@ Page-side faults (TypeScript only). The bar rebuilds its buttons on every status
 - [x] #4 The overlay hint in scrolling mode says that the capture goes down from what is visible, and names what Enter and Esc do in each state
 - [x] #5 In scrolling mode a drag draws an area whichever capture type opened the overlay, and moving or resizing keeps the area on its monitor
 - [x] #6 Esc closes the overlay when the capture was opened as Scrolling from Capture options
-- [ ] #7 Checked in the running app: S, the hints and the bar behave as above on both monitors
+- [x] #7 Checked in the running app: S, the hints and the bar behave as above on both monitors
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -50,3 +50,9 @@ Page-side faults (TypeScript only). The bar rebuilds its buttons on every status
 <!-- SECTION:NOTES:BEGIN -->
 Done 2026-12-22 in overlay.ts, overlay/hint.ts, scroll-control.ts, scroll-status.ts. Checked: type check, 143 tests, and the built pages in headless Edge with a fake Tauri, before and after (a Stop click held across a status message sent nothing before and "stop" after; S in the Window type captured the whole 800x500 window before and the dragged 301x301 area after; an area moved past the monitor edge now stays on it). Open: AC 7, the running app (computer slot). The Rust side still sends "manualLost" for both directions until TASK-39.3.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+S, the hints, drags and the bar behave as described. Checked with real keys and mouse on both monitors: hints follow S and Esc, a drag onto the other monitor stops at the edge, bar text fits, Stop counts.
+<!-- SECTION:FINAL_SUMMARY:END -->

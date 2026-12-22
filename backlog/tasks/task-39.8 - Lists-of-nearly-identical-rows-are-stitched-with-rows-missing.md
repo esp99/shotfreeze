@@ -1,11 +1,11 @@
 ---
 id: TASK-39.8
 title: Lists of nearly identical rows are stitched with rows missing
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-22T18:57:38Z'
-updated_date: '2026-12-22T18:57:45Z'
+updated_date: '2026-12-22T20:51:47Z'
 labels:
   - capture
 milestone: m-3
@@ -26,10 +26,10 @@ Seen live 2026-12-22 with an Explorer folder of 320 numbered files (invented ite
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 An Explorer folder with 320 numbered files is captured completely, without a missing or repeated item
-- [ ] #2 A jump further than one frame in such a list is reported as not fitting, not stitched with a gap
-- [ ] #3 Such a list that moved is not taken for the end of the content
-- [ ] #4 Unit tests on made-up list frames cover the three cases above; caret, scrollbar, colour noise and sticky header and footer tests still pass
+- [x] #1 An Explorer folder with 320 numbered files is captured completely, without a missing or repeated item
+- [x] #2 A jump further than one frame in such a list is reported as not fitting, not stitched with a gap
+- [x] #3 Such a list that moved is not taken for the end of the content
+- [x] #4 Unit tests on made-up list frames cover the three cases above; caret, scrollbar, colour noise and sticky header and footer tests still pass
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -41,3 +41,9 @@ Seen live 2026-12-22 with an Explorer folder of 320 numbered files (invented ite
 4. Fixed rows: try strictly equal rows first, then the loose rule (a caret in a footer).
 5. Tests with made-up lists, then Explorer live.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Lists of nearly identical rows are matched by the fewest differing pixels. Live round on commit 8d00d77, both monitors at 100% (docs/scrolling-test-plan.md): 320 of 320 files, each once, on both monitors.
+<!-- SECTION:FINAL_SUMMARY:END -->

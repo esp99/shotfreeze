@@ -2,6 +2,8 @@
 
 Run part A before the Rust changes of TASK-39.2 to 39.5 (does the suspected fault really happen?), and all parts after them.
 
+**Status 2026-12-22:** parts A and B were run with both monitors at 100%; results are at the end. Open: part C with the owner, a monitor at 150%, and A8.
+
 ## Before starting
 
 - The screen must be on and unlocked, and nobody may use the mouse or keyboard in parts A and B: the tests move the pointer, scroll and open windows.
@@ -70,3 +72,35 @@ First let the owner do it without help, and note where they hesitate:
 3. Reach for Stop halfway; reach for Cancel halfway.
 4. Scroll by hand, too fast on purpose, and find the way back.
 5. Say what is still difficult, and whether borrowing the pointer is acceptable (else TASK-39.7).
+
+## Results of 2026-12-22
+
+Part A on the old code, then again on the new code:
+
+| Check | Old code | New code |
+| --- | --- | --- |
+| 1. Pointer moved along the bar | Seen: paused until the pointer was on the area | Goes on by itself after 0.4 to 0.8 s |
+| 2. The same, maximised window | Seen: cut off at 1932 px, saved without a word | Goes on and captures the whole page |
+| 3. Pointer onto the Explorer list | Seen, worse than expected: rows missing inside the image | Every item once |
+| 4. By hand: one notch up, overshoot | Seen: "Lost the place" in both | Names the direction and continues without a gap |
+| 5. Content replaced; over 30,000 px | Seen: cut off without a word | Says so; the first also offers to go on by hand |
+| 6. Click on a link; Esc | Click: seen. Esc: not seen, because the bar has the keyboard focus | Not changed (TASK-39.5 waits for the owner) |
+| 7. Stop at once and during a step | 6 of 6 | 20 of 20, saved within about 0.3 s |
+| 8. Windows setting off | Not run | Not run |
+
+Part B on commit 8d00d77, optimised development build. Every image ran from the starting position to the end, checked by row numbers in the test pages, by counting the 320 files, and by the line numbers in VS Code:
+
+| App and content | Left monitor | Right monitor | Seconds per 1000 px |
+| --- | --- | --- | --- |
+| Explorer, 320 numbered files | Area 6620 px, maximised 6904 px | Maximised 6904 px | 2.3 |
+| VS Code, 560 lines | Area 10725 px, maximised 11032 px | Maximised 11032 px | 1.5 to 1.7 |
+| Edge, long page | Maximised 6687 px | Area 8754 px | 1.7 to 2.6 |
+| Edge, chat with code blocks | Area 8608 px | Maximised 7355 px | 2.5 to 3.7 |
+| Edge, 30 late pictures | Area 10916 px | Maximised 10323 px | 2.7 to 3.0 |
+| Chrome, long page | Area 8754 px | Maximised 6687 px | 1.6 to 2.7 |
+| Chrome, chat | Maximised 7355 px | | 3.4 |
+| Chrome, 30 late pictures | | Area 10916 px | 3.0 |
+
+Found in addition, and fixed: numbered files stitched with rows missing, even with a still mouse (TASK-39.8), pictures that load late (39.9), a code block in a chat catching the wheel (39.10), and panels that stand still beside the content (39.11).
+
+Known limits: a panel beside the content is repeated in the image beside every added part. Moving content such as a video can still make the capture lose its place; the bar then says so.

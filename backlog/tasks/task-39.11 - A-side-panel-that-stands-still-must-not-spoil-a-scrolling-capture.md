@@ -1,11 +1,11 @@
 ---
 id: TASK-39.11
 title: A side panel that stands still must not spoil a scrolling capture
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-22T19:57:43Z'
-updated_date: '2026-12-22T19:57:45Z'
+updated_date: '2026-12-22T20:51:50Z'
 labels:
   - capture
 milestone: m-3
@@ -26,10 +26,10 @@ Seen live 2026-12-22 with a click on a maximised Explorer window: the navigation
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A maximised Explorer window with 320 numbered files is captured with every item once and in order
-- [ ] #2 A maximised VS Code window with a side panel is captured to the end of the file
-- [ ] #3 When several shifts fit about equally badly, none is used
-- [ ] #4 Unit tests cover a still panel beside a numbered list
+- [x] #1 A maximised Explorer window with 320 numbered files is captured with every item once and in order
+- [x] #2 A maximised VS Code window with a side panel is captured to the end of the file
+- [x] #3 When several shifts fit about equally badly, none is used
+- [x] #4 Unit tests cover a still panel beside a numbered list
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -39,3 +39,9 @@ Seen live 2026-12-22 with a click on a maximised Explorer window: the navigation
 2. In a small step a match with differences counts only when it is clearly better than the next best.
 3. Unit tests, then Explorer and VS Code maximised.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Panels that stand still are ignored when nothing else fits. Live round on commit 8d00d77, both monitors at 100% (docs/scrolling-test-plan.md): Explorer and VS Code maximised are complete. Known limit: the panel is repeated beside every added part.
+<!-- SECTION:FINAL_SUMMARY:END -->

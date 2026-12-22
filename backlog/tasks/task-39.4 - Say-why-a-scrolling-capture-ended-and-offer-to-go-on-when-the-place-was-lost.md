@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-22T18:10:54Z'
-updated_date: '2026-12-22T19:29:27Z'
+updated_date: '2026-12-22T21:03:40Z'
 labels:
   - capture
 milestone: m-3
@@ -28,12 +28,12 @@ All endings look the same. When the frames stop matching, the capture is saved c
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 When the place is lost during automatic scrolling the bar says so and offers Scroll by hand, Save as is, and Cancel, keeping what was captured
-- [ ] #2 Scroll by hand after losing the place starts on content that fits the last good frame
+- [x] #1 When the place is lost during automatic scrolling the bar says so and offers Scroll by hand, Save as is, and Cancel, keeping what was captured
+- [x] #2 Scroll by hand after losing the place starts on content that fits the last good frame
 - [ ] #3 The message that the window did not scroll appears only when the picture did not change
-- [ ] #4 When the height or step limit ends the capture, the bar says that the rest is not in the image, long enough to read it
-- [ ] #5 A failed scrolling capture shows its reason on screen when the library window is hidden
-- [ ] #6 Reaching the end of the content still saves without an extra click
+- [x] #4 When the height or step limit ends the capture, the bar says that the rest is not in the image, long enough to read it
+- [x] #5 A failed scrolling capture shows its reason on screen when the library window is hidden
+- [x] #6 Reaching the end of the content still saves without an extra click
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -51,4 +51,6 @@ All endings look the same. When the frames stop matching, the capture is saved c
 
 <!-- SECTION:NOTES:BEGIN -->
 Seen live 2026-12-22 on the new build: content replaced halfway gives Lost, Scroll by hand then went on without a gap (2761 px), Esc saved what was captured; a 38000 px page gave the limit message for 4 s and a 30000 px image; a simulated failure (SNAPSHOT_MANAGER_SCROLL_TEST_FAIL=1) showed its reason in the bar and closed.
+
+2026-12-22: criteria 1, 2, 4, 5 and 6 checked live on commit 8d00d77. Criterion 3 open: replaced content correctly asks, but the 'did not scroll' message on a window that cannot scroll was not run live.
 <!-- SECTION:NOTES:END -->
