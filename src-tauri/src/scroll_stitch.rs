@@ -80,6 +80,8 @@ const MIN_ROWS_IN_PLACE: usize = 24;
 /// To go on from an earlier place, at least one in this many of the rows seen before must
 /// still be the same, so that the place is certain.
 const SAME_PLACE_ROWS_DIVISOR: usize = 3;
+/// The same when only the row summaries are compared: this share of the rows must agree.
+const MIN_REDRAWN_ROWS_RATIO: f64 = 0.9;
 /// How many rows of a frame are looked up when searching the whole image for it.
 const ROWS_TO_LOOK_UP: usize = 64;
 /// How many of the best signature matches are checked pixel by pixel.
@@ -358,26 +360,26 @@ impl ScrollStitcher {
             return false;
         }
         let current = AnalysedFrame::new(frame.clone());
-        // Only scrolling rows that had something in them count: a header is the same
-        // everywhere, and a blank row is where a picture appears.
-        let band = self.header_rows..self.frame_height as usize - self.footer_rows;
-        let image_rows = self.stitched_signatures.len();
-        let mut best: Option<(usize, f64)> = None; // (rows higher, share of rows that are the same)
-        for higher in 0..(band.len() / 2).min(image_rows.saturating_sub(self.stitched_until) + 1) {
-            let seen_before = (band.start..band.end - higher).filter(|&row| !self.latest.nearly_blank[row]);
-            let (mut rows, mut same) = (0, 0);
-            for row in seen_before {
-                rows += 1;
-                same += usize::from(rows_equal(self.latest.row(row), current.row(row + higher)));
-            }
-            let share = same as f64 / rows.max(1) as f64;
-            if same >= MIN_TEXTURED_OVERLAP && best.is_none_or(|(_, best_share)| share > best_share) {
-                best = Some((higher, share));
-            }
-        }
-        let Some((higher, _)) = best.filter(|&(_, share)| share * SAME_PLACE_ROWS_DIVISOR as f64 >= 1.0) else {
+        let furthest = self.stitched_signatures.len().saturating_sub(self.stitched_until);
+        // First pixel by pixel: that is sure even when much of the picture has changed. Then
+        // by the row summaries, because browsers sometimes draw all letters again with other
+        // edges. That says less about each row, so nearly all rows must agree.
+        let buckets = self.latest.signatures[0].len();
+        let all_buckets: Vec<usize> = (0..buckets).collect();
+        let place = self
+            .find_earlier_place(furthest, 1.0 / SAME_PLACE_ROWS_DIVISOR as f64, |row, higher| {
+                rows_equal(self.latest.row(row), current.row(row + higher))
+            })
+            .or_else(|| {
+                self.find_earlier_place(furthest, MIN_REDRAWN_ROWS_RATIO, |row, higher| {
+                    let (before, after) = (&self.latest.signatures[row], &current.signatures[row + higher]);
+                    odd_buckets_in_row(before, after, &all_buckets) <= allowed_odd_buckets(buckets)
+                })
+            });
+        let Some(higher) = place else {
             return false;
         };
+        let image_rows = self.stitched_signatures.len();
         let rows_left = image_rows - higher;
         self.stitched.truncate(rows_left * self.row_bytes());
         self.stitched_signatures.truncate(rows_left);
@@ -385,6 +387,29 @@ impl ScrollStitcher {
         self.overwrite_last_rows(&current, self.header_rows..self.stitched_until);
         self.latest = current;
         true
+    }
+
+    /// How many rows higher than the last good frame another frame lies: the place where most
+    /// rows are the same according to `is_same(row, rows higher)`. `None` when fewer than
+    /// `min_share` of the rows are the same there.
+    fn find_earlier_place(&self, furthest: usize, min_share: f64, is_same: impl Fn(usize, usize) -> bool) -> Option<usize> {
+        // Only scrolling rows that had something in them count: a header is the same
+        // everywhere, and a blank row is where a picture appears.
+        let band = self.header_rows..self.frame_height as usize - self.footer_rows;
+        let mut best: Option<(usize, f64)> = None; // (rows higher, share of rows that are the same)
+        for higher in 0..(band.len() / 2).min(furthest + 1) {
+            let seen_before = (band.start..band.end - higher).filter(|&row| !self.latest.nearly_blank[row]);
+            let (mut rows, mut same) = (0, 0);
+            for row in seen_before {
+                rows += 1;
+                same += usize::from(is_same(row, higher));
+            }
+            let share = same as f64 / rows.max(1) as f64;
+            if same >= MIN_TEXTURED_OVERLAP && best.is_none_or(|(_, best_share)| share > best_share) {
+                best = Some((higher, share));
+            }
+        }
+        best.filter(|&(_, share)| share >= min_share).map(|(higher, _)| higher)
     }
 
     /// Replaces the last rows of the image with `rows` of a frame.
@@ -1325,6 +1350,36 @@ mod tests {
             assert!(matches!(stitcher.add_frame(at(&loaded, offset)), FrameOutcome::Appended { .. }), "offset {offset}");
         }
         assert_eq!(stitcher.finish(), loaded);
+    }
+
+    #[test]
+    fn text_drawn_again_with_other_edges_is_the_same_place() {
+        // Browsers switch between two ways of drawing letters. The pixels change, the
+        // average brightness of a few pixels together does not.
+        let draw = |coloured_edges: bool| {
+            let mut image = document(1000, 0..0);
+            for y in 0..1000 {
+                for x in (0..WIDTH - 1).step_by(2) {
+                    if (x / 2 * 7 + y * 13 + y * y / 5) % 11 < 3 {
+                        let (left, right) = if coloured_edges { (60, 160) } else { (110, 110) };
+                        image.put_pixel(x, y, Rgba([left, left, left, 255]));
+                        image.put_pixel(x + 1, y, Rgba([right, right, right, 255]));
+                    }
+                }
+            }
+            image
+        };
+        let (one_way, other_way) = (draw(true), draw(false));
+        let mut stitcher = ScrollStitcher::new(frame(&one_way, 0, 400, None, None), 10_000);
+        assert!(matches!(stitcher.add_frame(frame(&one_way, 100, 400, None, None)), FrameOutcome::Appended { .. }));
+        // A different place is still refused.
+        assert!(!stitcher.resume_from(&frame(&other_way, 550, 400, None, None)));
+        assert!(stitcher.resume_from(&frame(&other_way, 100, 400, None, None)));
+        assert_eq!(stitcher.height(), 500);
+        assert!(matches!(
+            stitcher.add_frame(frame(&other_way, 200, 400, None, None)),
+            FrameOutcome::Appended { shift: 100, .. }
+        ));
     }
 
     #[test]
