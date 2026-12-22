@@ -23,11 +23,12 @@
 // S switches to scrolling capture: the next window click or dragged area is captured
 // while the app scrolls it (`scroll_capture.rs`) instead of as a still image. With an
 // adjustable selection on screen, S starts the scrolling capture of it right away.
-// Scrolling capture works on one monitor: in this mode a drag stops at the monitor's
+// Scrolling capture works on one monitor: in this mode a selection stops at the monitor's
 // edge, and a selection or window covering several is cut to the one holding most of it.
 import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { hintText } from './overlay/hint.ts';
 import {
   clamp,
   clampToRect,
@@ -356,6 +357,11 @@ function scrollKey() {
   }
 }
 
+/** Where a selection may reach: every monitor, or in scrolling mode only this one. */
+function selectionBounds(): DesktopRect {
+  return scrollMode ? monitorRect() : frame!.desktop;
+}
+
 function setScrollMode(on: boolean) {
   scrollMode = on;
   emit('overlay-scroll-mode', { from: windowLabel, on });
@@ -370,7 +376,7 @@ function stepBackOrCancel(ctrlHeld: boolean) {
     emit('overlay-step-back', windowLabel);
   } else if (mode.kind !== 'idle') {
     stepBack(ctrlHeld);
-  } else if (scrollMode) {
+  } else if (scrollMode && frame?.start !== 'scrolling') {
     setScrollMode(false);
   } else {
     cancelCapture();
@@ -572,16 +578,9 @@ function colourAt(p: DesktopPoint): string {
 }
 
 function updateHint() {
-  hint.textContent =
-    mode.kind === 'idle'
-      ? scrollMode
-        ? 'Scrolling capture: click the window or drag over the area to scroll · Esc to go back'
-        : frame?.start === 'window'
-          ? 'Click a window to capture it (hold Ctrl for a control) · Shift-click to adjust · F full screen · A all monitors · Esc to cancel'
-          : 'Click a window to capture it (hold Ctrl for a control) · Drag to select an area · Shift to adjust · S scrolling capture · F full screen · A all monitors · Esc to cancel'
-      : mode.kind === 'drawing' || mode.kind === 'watching'
-        ? ''
-        : 'Drag the edges to adjust · Enter to capture · S scrolling capture · Esc to select again';
+  const step =
+    mode.kind === 'idle' ? 'choosing' : mode.kind === 'drawing' || mode.kind === 'watching' ? 'dragging' : 'adjusting';
+  hint.textContent = hintText({ step, scrolling: scrollMode, start: frame?.start ?? 'any' });
   // Step out of the way when the pointer comes near the hint.
   hint.classList.toggle('at-bottom', pointerClient.y < 80);
 }
@@ -637,7 +636,7 @@ screenCanvas.addEventListener('pointermove', (event) => {
       break;
     case 'drawing': {
       const distance = Math.hypot(event.clientX - mode.startClientX, event.clientY - mode.startClientY);
-      if (distance >= DRAG_THRESHOLD && !mode.moved && frame.start !== 'window') {
+      if (distance >= DRAG_THRESHOLD && !mode.moved && (frame.start !== 'window' || scrollMode)) {
         mode.moved = true;
         hover = null; // a drag means a region, not the window under the pointer
         emit('overlay-hover', { from: windowLabel, target: null });
@@ -646,12 +645,12 @@ screenCanvas.addEventListener('pointermove', (event) => {
       break;
     }
     case 'moving':
-      selection = moved(mode.original, at.x - mode.start.x, at.y - mode.start.y, frame.desktop);
+      selection = moved(mode.original, at.x - mode.start.x, at.y - mode.start.y, selectionBounds());
       break;
     case 'resizing':
       if (selection) {
         const target = { x: at.x + mode.grabOffset.x, y: at.y + mode.grabOffset.y };
-        selection = resized(selection, mode.handle, target, frame.desktop);
+        selection = resized(selection, mode.handle, target, selectionBounds());
       }
       break;
     case 'adjusting': {
@@ -676,7 +675,7 @@ screenCanvas.addEventListener('pointerup', (event) => {
         // A click captures the highlighted window. Shift-click makes the part of it that
         // is on the desktop an adjustable selection instead.
         const target = hover;
-        selection = target && event.shiftKey ? clipSelection(selectionFromRect(target.bounds), frame!.desktop) : null;
+        selection = target && event.shiftKey ? clipSelection(selectionFromRect(target.bounds), selectionBounds()) : null;
         if (selection) {
           hover = null;
           mode = { kind: 'adjusting' };

@@ -1,0 +1,53 @@
+// What the scrolling capture bar shows for each status. Pure, with tests; the page itself
+// is `scroll-control.ts`.
+
+/** Mirrors `ScrollStatus` in `scroll_capture.rs`. */
+export interface ScrollStatus {
+  phase: 'scrolling' | 'paused' | 'stuck' | 'manual' | 'manualLost' | 'saving';
+  /** Height of the stitched image so far, in pixels. */
+  height: number;
+  width: number;
+}
+
+export interface BarButton {
+  label: string;
+  /** What `scroll_capture_request` is asked to do. */
+  action: 'stop' | 'cancel' | 'manual';
+  primary?: boolean;
+}
+
+const CANCEL: BarButton = { label: 'Cancel', action: 'cancel' };
+const STOP: BarButton = { label: 'Stop', action: 'stop', primary: true };
+const DONE: BarButton = { label: 'Done', action: 'stop', primary: true };
+
+export function barContent(status: ScrollStatus): { text: string; buttons: BarButton[] } {
+  const size = `${status.width} × ${status.height} px`;
+  switch (status.phase) {
+    case 'scrolling':
+      return { text: `Scrolling, leave the mouse still… ${size}`, buttons: [STOP, CANCEL] };
+    case 'paused':
+      return { text: `Paused · point at the area to go on · ${size}`, buttons: [STOP, CANCEL] };
+    case 'stuck':
+      return {
+        text: 'Could not scroll this. Scroll it yourself?',
+        buttons: [
+          { label: 'Scroll by hand', action: 'manual', primary: true },
+          { label: 'Save as is', action: 'stop' },
+          CANCEL,
+        ],
+      };
+    case 'manual':
+      return { text: `Scroll down slowly, then press Done · ${size}`, buttons: [DONE, CANCEL] };
+    case 'manualLost':
+      // The capture cannot tell yet whether the user is above or below the last captured
+      // part, so the text names no direction.
+      return { text: `Lost the place: go back to the last part captured · ${size}`, buttons: [DONE, CANCEL] };
+    case 'saving':
+      return { text: `Saving ${size}…`, buttons: [] };
+  }
+}
+
+/** True when both lists show the same buttons, so the ones on screen can stay. */
+export function sameButtons(a: BarButton[], b: BarButton[]): boolean {
+  return a.length === b.length && a.every((button, i) => button.label === b[i].label && button.action === b[i].action);
+}
