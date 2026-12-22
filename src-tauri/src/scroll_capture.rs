@@ -23,9 +23,11 @@
 //!    the next step is due (`PointerPlace`). A nudge of a few pixels changes nothing. If
 //!    the pointer went further along the bar's text or onto the region, the capture waits
 //!    until it rests, parks it again, and goes on. Over the bar's buttons, or outside the
-//!    region and the bar, the capture stays paused. The wheel is only ever sent in the
-//!    middle of the region, and only frames taken with the pointer off the region reach
-//!    the stitcher.
+//!    region and the bar, the capture stays paused. The wheel is only ever sent inside the
+//!    region, and only frames taken with the pointer off the region reach the stitcher.
+//!    The first choice is the middle of the region. When a step there does not fit or moves
+//!    nothing, the next one is sent elsewhere (`WHEEL_PLACES`): an area that scrolls by
+//!    itself, such as a code block in a chat, may have caught the wheel.
 //! 4. It stops at the end of the content, or at the height limit (the bar then says that
 //!    the rest is missing), or when the user
 //!    presses Esc, clicks anywhere outside the control window, or presses Stop. What was
@@ -56,6 +58,11 @@ const MAX_STEPS: usize = 400;
 /// Each step scrolls about this share of the scrolling band, leaving the rest as overlap.
 const STEP_SHARE_OF_BAND: f64 = 0.5;
 const MAX_NOTCHES_PER_STEP: u32 = 15;
+/// How often in a row a single notch that did not fit is tried again.
+const MAX_RETRIES: usize = 3;
+/// Where in the region the wheel is sent, as shares of its width and height: the first one,
+/// and the others in turn when it does not work there.
+const WHEEL_PLACES: [(f64, f64); 4] = [(0.5, 0.5), (0.5, 0.2), (0.5, 0.8), (0.9, 0.5)];
 /// Wait at least this long after a wheel step before looking at the screen.
 const MIN_SETTLE_TIME: Duration = Duration::from_millis(80);
 /// How often the screen is grabbed while waiting for the content to settle.
@@ -397,10 +404,12 @@ fn scroll_automatically(stage: &Stage, stitcher: &mut ScrollStitcher, watcher: &
     // still moving shows too small a shift; taking the largest value keeps steps safe.
     let mut pixels_per_notch: f64 = 0.0;
     let mut unchanged_in_a_row = 0;
+    let mut retries_in_a_row = 0;
+    let mut wheel_place = 0; // index in WHEEL_PLACES, counting on past its end
     // The last settled frame, to tell when the next one starts to move.
     let mut before = stage.grab()?;
     for _ in 0..MAX_STEPS {
-        let frame = match scroll_step(stage, stitcher, watcher, -(notches as i32), &before)? {
+        let frame = match scroll_step(stage, stitcher, watcher, -(notches as i32), wheel_place, &before)? {
             Ok(frame) => frame,
             Err(end) => return Ok(end),
         };
@@ -411,15 +420,17 @@ fn scroll_automatically(stage: &Stage, stitcher: &mut ScrollStitcher, watcher: &
         match outcome {
             FrameOutcome::Appended { shift, band_height, .. } => {
                 unchanged_in_a_row = 0;
+                retries_in_a_row = 0;
                 pixels_per_notch = pixels_per_notch.max(shift as f64 / notches as f64);
                 notches = next_step_notches(pixels_per_notch, band_height);
                 stage.publish(Phase::Scrolling, stitcher);
                 before = frame;
             }
             FrameOutcome::Unchanged => {
-                // Nothing moved. Before giving up, try once more: some apps react late
-                // or only to bigger wheel steps.
+                // Nothing moved. Before giving up, try once more in another place: some apps
+                // react late or only to bigger wheel steps.
                 unchanged_in_a_row += 1;
+                wheel_place += 1;
                 if unchanged_in_a_row >= 2 {
                     let scrolled_at_all = pixels_per_notch > 0.0;
                     return Ok(if scrolled_at_all { SessionEnd::Keep } else { SessionEnd::NoProgress });
@@ -434,22 +445,26 @@ fn scroll_automatically(stage: &Stage, stitcher: &mut ScrollStitcher, watcher: &
                 notches = notches_back_down(shift, pixels_per_notch);
                 before = frame;
             }
-            FrameOutcome::NoOverlap if notches > 1 => {
-                // Scrolled too far: go back up and try again with a smaller step.
-                match scroll_step(stage, stitcher, watcher, notches as i32, &frame)? {
-                    Ok(back) => before = back,
-                    Err(end) => return Ok(end),
-                }
-                notches = (notches / 2).max(1);
-            }
             FrameOutcome::NoOverlap => {
-                // Even one notch jumped too far, or the content changed. Go back to the last
-                // part captured, so that scrolling by hand can go on from there.
-                eprintln!("Scrolling capture: lost track of the content");
-                if let Err(end) = scroll_step(stage, stitcher, watcher, 1, &frame)? {
-                    return Ok(end);
+                // Scrolled too far, or the content changed. Go back to the last part captured.
+                let back = match scroll_step(stage, stitcher, watcher, notches as i32, wheel_place, &frame)? {
+                    Ok(back) => back,
+                    Err(end) => return Ok(end),
+                };
+                // Pictures may have loaded there since. Take them over, and try again with a
+                // smaller step.
+                let same_place = stitcher.refresh_last(&back);
+                if notches == 1 {
+                    wheel_place += 1;
+                    retries_in_a_row += 1;
+                    if !same_place || retries_in_a_row > MAX_RETRIES {
+                        // The user can scroll on by hand from here.
+                        eprintln!("Scrolling capture: lost track of the content");
+                        return Ok(SessionEnd::Lost);
+                    }
                 }
-                return Ok(SessionEnd::Lost);
+                before = back;
+                notches = (notches / 2).max(1);
             }
             FrameOutcome::HeightLimitReached => return Ok(SessionEnd::LimitReached),
         }
@@ -465,12 +480,13 @@ fn scroll_step(
     stitcher: &ScrollStitcher,
     watcher: &mut UserWatcher,
     notches: i32,
+    wheel_place: usize,
     before: &RgbaImage,
 ) -> Result<Result<RgbaImage, SessionEnd>, String> {
     if let Some(end) = wait_until_free_to_scroll(stage, stitcher, watcher) {
         return Ok(Err(end));
     }
-    scroll_region(stage, notches);
+    scroll_region(stage, notches, wheel_place);
     loop {
         let frame = match grab_when_settled(stage, watcher, before)? {
             Ok(frame) => frame,
@@ -576,18 +592,27 @@ fn parking_spot(control_bounds: DesktopRect, scale: f64) -> (i32, i32) {
     (control_bounds.x + inset, control_bounds.y + control_bounds.height as i32 / 2)
 }
 
-/// Sends wheel notches to the region (negative scrolls down): the pointer goes to the
-/// middle of the region for the wheel and then back to the parking spot. If the user moved
-/// the mouse in that moment, the pointer goes back by as much as they moved it, so for a
-/// hand on its way to Stop the pointer carries on from the bar.
-fn scroll_region(stage: &Stage, notches: i32) {
-    let region = stage.target.region;
-    let middle = (region.x + region.width as i32 / 2, region.y + region.height as i32 / 2);
-    input::move_pointer(middle);
+/// Where the wheel is sent for a place counted on from `WHEEL_PLACES`. Never on the bar,
+/// which can lie inside the region.
+fn wheel_position(region: DesktopRect, bar: DesktopRect, wheel_place: usize) -> (i32, i32) {
+    let at = |(across, down): (f64, f64)| {
+        (region.x + (region.width as f64 * across) as i32, region.y + (region.height as f64 * down) as i32)
+    };
+    let position = at(WHEEL_PLACES[wheel_place % WHEEL_PLACES.len()]);
+    if contains(bar, position.0, position.1) { at(WHEEL_PLACES[0]) } else { position }
+}
+
+/// Sends wheel notches to the region (negative scrolls down): the pointer goes into the
+/// region for the wheel and then back to the parking spot. If the user moved the mouse in
+/// that moment, the pointer goes back by as much as they moved it, so for a hand on its way
+/// to Stop the pointer carries on from the bar.
+fn scroll_region(stage: &Stage, notches: i32, wheel_place: usize) {
+    let position = wheel_position(stage.target.region, stage.bar, wheel_place);
+    input::move_pointer(position);
     input::wheel(notches);
     std::thread::sleep(WHEEL_DELIVERY_TIME);
-    let (x, y) = input::pointer_position().unwrap_or(middle);
-    input::move_pointer((stage.parking.0 + x - middle.0, stage.parking.1 + y - middle.1));
+    let (x, y) = input::pointer_position().unwrap_or(position);
+    input::move_pointer((stage.parking.0 + x - position.0, stage.parking.1 + y - position.1));
 }
 
 fn contains(rect: DesktopRect, x: i32, y: i32) -> bool {
@@ -1037,5 +1062,15 @@ mod tests {
         assert_eq!(after(&[appended, FrameOutcome::NoOverlap, up, appended]), Phase::Manual);
         // Nothing fits for a while: no direction any more.
         assert_eq!(HandPlace::Below.phase(DIRECTION_TRUST_TIME), Phase::ManualUnknown);
+    }
+
+    #[test]
+    fn the_wheel_goes_to_other_places_in_turn_but_never_to_the_bar() {
+        assert_eq!(wheel_position(REGION, BAR, 0), (600, 400));
+        assert_eq!(wheel_position(REGION, BAR, 1), (600, 190));
+        assert_eq!(wheel_position(REGION, BAR, 4), (600, 400), "starts again after the last place");
+        // A bar inside a low region, over its lower part.
+        let bar = DesktopRect { x: 320, y: 580, width: 560, height: 52 };
+        assert_eq!(wheel_position(REGION, bar, 2), (600, 400));
     }
 }

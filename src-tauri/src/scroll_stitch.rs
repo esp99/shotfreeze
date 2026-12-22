@@ -28,6 +28,10 @@
 //! as an editor's minimap, would spoil that check; they are found in the first small step
 //! (when the right shift is certain to be among those tried) and left out from then on.
 //!
+//! A panel beside the content that does not scroll (a navigation pane) fits at no shift.
+//! When nothing fits, columns that are the same in both frames are therefore painted over
+//! and the frames are lined up once more (`hide_still_columns`).
+//!
 //! The result keeps the fixed top rows of the first frame once (the header), every band
 //! row once, and the fixed bottom rows of the last frame once (the footer).
 
@@ -58,6 +62,26 @@ const MIN_TEXTURED_OVERLAP: usize = 8;
 const MIN_MATCH_RATIO: f64 = 0.95;
 /// The part of the band that both frames show must be at least one row in this many.
 const MIN_OVERLAP_DIVISOR: usize = 10;
+/// When this share of the frame (one in this many rows) suddenly stands still, only an area
+/// inside the content scrolled, such as a code block in a chat.
+const SUDDENLY_FIXED_ROWS_DIVISOR: usize = 5;
+/// A column stands still when at most one row in this many differs between two frames.
+const STILL_COLUMN_ROWS_DIVISOR: usize = 50;
+/// At least this many still columns with something in them make a panel.
+const MIN_PANEL_COLUMNS: usize = 16;
+/// In a small step only a strip at least this wide may differ, such as a minimap (or a tenth
+/// of a narrow frame). The digits of a list are narrower.
+const MIN_STRIP_WIDTH: usize = 40;
+/// A match with differences must have this many times fewer of them than the next best.
+const CLEARLY_BETTER: f64 = 1.5;
+/// A row is "nearly blank" when only one pixel in this many stands out from its first pixel.
+/// That lets a scrollbar thumb cross an otherwise blank row.
+const NEARLY_BLANK_DIVISOR: usize = 50;
+/// How many rows must be the same in place to say that only pictures loaded.
+const MIN_ROWS_IN_PLACE: usize = 24;
+/// To take over changes in the last frame, at least one in this many of its rows must still
+/// be the same, so that it is certainly the same place.
+const SAME_PLACE_ROWS_DIVISOR: usize = 4;
 /// How many rows of a frame are looked up when searching the whole image for it.
 const ROWS_TO_LOOK_UP: usize = 64;
 /// How many of the best signature matches are checked pixel by pixel.
@@ -77,7 +101,7 @@ const CHANGED_ROWS_DIVISOR: usize = 10;
 const CHANGED_ROWS_DIVISOR_UNMOVED: usize = 5;
 /// Two shifts whose average number of differing pixels per row is this close are equally
 /// good; the smaller shift, with the larger overlap, is then taken.
-const EQUALLY_GOOD_PIXELS_PER_ROW: f64 = 0.15;
+const EQUALLY_GOOD_PIXELS_PER_ROW: f64 = 0.02;
 
 /// What happened to one frame given to `ScrollStitcher::add_frame`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,6 +144,9 @@ pub struct ScrollStitcher {
     footer_rows: usize,
     /// Fixed top rows (header) found in the last step.
     header_rows: usize,
+    /// How many of the fixed rows of the last step had something in them. `None` until the
+    /// first step.
+    textured_fixed_rows: Option<usize>,
     /// Columns that do not scroll with the content (`true` = leave out), learned from the
     /// last small step. `None` until the first step.
     independent_columns: Option<Vec<bool>>,
@@ -133,6 +160,20 @@ struct AnalysedFrame {
     signatures: Vec<Vec<u8>>,
     /// `true` for rows that are not one flat colour.
     textured: Vec<bool>,
+    /// `true` for rows that are one flat colour apart from a narrow strip.
+    nearly_blank: Vec<bool>,
+}
+
+/// How strictly two frames are compared.
+#[derive(Clone, Copy)]
+struct Rules<'a> {
+    /// Columns that are known not to scroll with the content.
+    independent: Option<&'a [bool]>,
+    /// See `ScrollStitcher::add_small_step`.
+    small_step: bool,
+    /// Rows that were blank in the previous frame may show anything now: a picture has
+    /// loaded there.
+    blanks_may_fill: bool,
 }
 
 /// How the band moved between two frames.
@@ -165,6 +206,7 @@ impl ScrollStitcher {
             stitched_until: frame_height as usize,
             footer_rows: 0,
             header_rows: 0,
+            textured_fixed_rows: None,
             independent_columns: None,
             full: false,
         }
@@ -203,25 +245,56 @@ impl ScrollStitcher {
         if frame.width() != self.width || frame.height() != self.frame_height {
             return FrameOutcome::NoOverlap;
         }
+        let height = self.frame_height as usize;
         let current = AnalysedFrame::new(frame);
         // `as_deref` turns the `Option<Vec<bool>>` into an `Option<&[bool]>`.
-        let independent = self.independent_columns.as_deref();
-        if frames_match_unmoved(&self.latest, &current, independent) {
+        let strict = Rules { independent: self.independent_columns.as_deref(), small_step: false, blanks_may_fill: false };
+        if frames_match_unmoved(&self.latest, &current, strict) {
             return FrameOutcome::Unchanged;
         }
-        let Some(step) = find_scroll(&self.latest, &current, independent, small_step) else {
+        // Nothing moved either when only a picture loaded in a blank place. The header is no
+        // proof of that, because it never moves.
+        let in_place = compare(&self.latest, &current, 0..height, 0, Rules { blanks_may_fill: true, ..strict });
+        let proof = in_place.textured_rows.saturating_sub(self.textured_fixed_rows.unwrap_or(0));
+        if proof >= MIN_ROWS_IN_PLACE && in_place.matches() && in_place.nearly_identical() {
+            self.overwrite_last_rows(&current, self.header_rows..self.stitched_until);
+            self.latest = current;
+            return FrameOutcome::Unchanged;
+        }
+        let mut found = find_scroll(&self.latest, &current, Rules { small_step, ..strict });
+        let hidden = if found.is_none() { hide_still_columns(&self.latest, &current) } else { None };
+        if let Some((before, after)) = &hidden {
+            // Line the frames up without a panel that stands still.
+            found = find_scroll(before, after, Rules { small_step, ..strict });
+        }
+        let (before, after) = hidden.as_ref().map_or((&self.latest, &current), |(before, after)| (before, after));
+        let mut pictures_loaded = false;
+        if found.is_none() && small_step {
+            found = find_scroll(before, after, Rules { blanks_may_fill: true, ..strict });
+            pictures_loaded = found.is_some();
+        }
+        let Some(step) = found else {
             // Perhaps the user scrolled up: then the new frame comes before the last one.
-            let shift = find_scroll(&current, &self.latest, independent, false)
+            let shift = find_scroll(after, before, strict)
                 .map(|step| step.shift)
                 .or_else(|| self.find_in_image(&current));
             return shift.map_or(FrameOutcome::NoOverlap, |shift| FrameOutcome::MovedUp { shift: shift as u32 });
         };
+        // Blank rows look the same wherever they are, so only the others tell what stood still.
+        let textured_fixed_rows = (0..step.fixed_top)
+            .chain(height - step.fixed_bottom..height)
+            .filter(|&row| current.textured[row])
+            .count();
+        let usual = self.textured_fixed_rows.unwrap_or(textured_fixed_rows);
+        if textured_fixed_rows > usual + height / SUDDENLY_FIXED_ROWS_DIVISOR {
+            return FrameOutcome::NoOverlap;
+        }
+        self.textured_fixed_rows = Some(textured_fixed_rows);
         if small_step {
-            self.independent_columns = Some(step.unstable_columns);
+            self.independent_columns = Some(widened(&step.unstable_columns));
         }
 
         let row_bytes = self.row_bytes();
-        let height = self.frame_height as usize;
         let band_end = height - step.fixed_bottom;
 
         // Rows already stitched that turn out to be fixed bottom rows (a footer, or
@@ -240,6 +313,10 @@ impl ScrollStitcher {
         // below it, down to the end of the band, is new.
         let first_new_row = self.stitched_until.saturating_sub(step.shift).max(step.fixed_top);
         let mut new_rows = band_end.saturating_sub(first_new_row);
+        if pictures_loaded {
+            // The rows that both frames show get the pictures as well.
+            self.overwrite_last_rows(&current, step.fixed_top..first_new_row);
+        }
 
         // Stop at the height limit. The footer still has to fit below the band.
         let rows_stitched = self.stitched.len() / row_bytes;
@@ -267,6 +344,40 @@ impl ScrollStitcher {
         }
     }
 
+    /// Takes over content that changed in place, such as a picture that has loaded since the
+    /// last good frame. `frame` must show the same place as that frame: the caller scrolled
+    /// back to it. Returns `false`, and changes nothing, when too little of it is the same.
+    pub fn refresh_last(&mut self, frame: &RgbaImage) -> bool {
+        if self.full || frame.dimensions() != (self.width, self.frame_height) {
+            return false;
+        }
+        let current = AnalysedFrame::new(frame.clone());
+        // Only scrolling rows that had something in them count: a header is the same
+        // everywhere, and a blank row is where a picture appears.
+        let band = self.header_rows..self.frame_height as usize - self.footer_rows;
+        let textured: Vec<usize> = band.filter(|&row| !self.latest.nearly_blank[row]).collect();
+        let same = textured.iter().filter(|&&row| rows_equal(self.latest.row(row), current.row(row))).count();
+        if same < MIN_TEXTURED_OVERLAP || same * SAME_PLACE_ROWS_DIVISOR < textured.len() {
+            return false;
+        }
+        // The header is left alone: it was stitched from the first frame.
+        self.overwrite_last_rows(&current, self.header_rows..self.stitched_until);
+        self.latest = current;
+        true
+    }
+
+    /// Replaces the last rows of the image with `rows` of a frame.
+    fn overwrite_last_rows(&mut self, frame: &AnalysedFrame, rows: std::ops::Range<usize>) {
+        let row_bytes = self.row_bytes();
+        let image_rows = self.stitched_signatures.len();
+        for row in rows.clone() {
+            let Some(row_in_image) = (image_rows + row).checked_sub(rows.end) else { continue };
+            let start = row_in_image * row_bytes;
+            self.stitched[start..start + row_bytes].copy_from_slice(frame.row(row));
+            self.stitched_signatures[row_in_image].clone_from(&frame.signatures[row]);
+        }
+    }
+
     /// Looks for a frame anywhere in the image so far, and returns how many rows it lies
     /// above the last good frame. The user may have scrolled far back up.
     fn find_in_image(&self, frame: &AnalysedFrame) -> Option<usize> {
@@ -280,12 +391,13 @@ impl ScrollStitcher {
         // Compare a few rows spread over the band with every place in the image.
         let probes: Vec<usize> = textured.iter().copied().step_by(textured.len().div_ceil(ROWS_TO_LOOK_UP)).collect();
         let allowed_misses = ((1.0 - MIN_MATCH_RATIO) * probes.len() as f64).floor() as usize;
+        let all_buckets: Vec<usize> = (0..frame.signatures[0].len()).collect();
         let mut places: Vec<(usize, usize)> = Vec::new(); // (first row in the image, odd buckets)
         for top in 0..=image_rows - band.len() {
             let (mut misses, mut odd_buckets) = (0, 0);
             for &row in &probes {
                 let in_image = &self.stitched_signatures[top + row - band.start];
-                let odd = odd_buckets_in_row(in_image, &frame.signatures[row]);
+                let odd = odd_buckets_in_row(in_image, &frame.signatures[row], &all_buckets);
                 odd_buckets += odd;
                 misses += usize::from(odd > allowed_odd_buckets(in_image.len()));
                 if misses > allowed_misses {
@@ -305,7 +417,8 @@ impl ScrollStitcher {
         let wanted = part(frame.image.as_raw(), band.start)?;
         let (top, _) = places.into_iter().take(CANDIDATES_TO_VERIFY).find(|&(top, _)| {
             part(&self.stitched, top).is_some_and(|there| {
-                let comparison = compare(&there, &wanted, 0..band.len(), 0, self.independent_columns.as_deref());
+                let rules = Rules { independent: self.independent_columns.as_deref(), small_step: false, blanks_may_fill: false };
+                let comparison = compare(&there, &wanted, 0..band.len(), 0, rules);
                 comparison.matches() && comparison.nearly_identical()
             })
         })?;
@@ -341,14 +454,17 @@ impl AnalysedFrame {
         let bucket_count = width.div_ceil(SIGNATURE_BUCKET_WIDTH).clamp(1, MAX_SIGNATURE_BUCKETS);
         let mut signatures = Vec::with_capacity(image.height() as usize);
         let mut textured = Vec::with_capacity(image.height() as usize);
+        let mut nearly_blank = Vec::with_capacity(image.height() as usize);
         // `chunks_exact` walks the raw bytes one row at a time. Further down,
         // `as_chunks::<4>().0` views a row as pixels: an array of `[u8; 4]` (RGBA).
         for row in image.as_raw().chunks_exact(row_bytes.max(1)) {
             signatures.push(row_signature(row, bucket_count));
             let first_pixel = &row[0..4];
-            textured.push(row.as_chunks::<4>().0.iter().any(|pixel| !pixels_match(pixel, first_pixel)));
+            let standing_out = row.as_chunks::<4>().0.iter().filter(|pixel| !pixels_match(*pixel, first_pixel)).count();
+            textured.push(standing_out > 0);
+            nearly_blank.push(standing_out * NEARLY_BLANK_DIVISOR <= width);
         }
-        AnalysedFrame { image, signatures, textured }
+        AnalysedFrame { image, signatures, textured, nearly_blank }
     }
 
     fn row(&self, index: usize) -> &[u8] {
@@ -378,9 +494,42 @@ fn row_signature(row: &[u8], bucket_count: usize) -> Vec<u8> {
         .collect()
 }
 
-/// How many buckets of two row summaries differ clearly.
-fn odd_buckets_in_row(a: &[u8], b: &[u8]) -> usize {
-    a.iter().zip(b).filter(|(x, y)| (**x as i32 - **y as i32).abs() > SIGNATURE_TOLERANCE).count()
+/// How many of the given buckets of two row summaries differ clearly.
+fn odd_buckets_in_row(a: &[u8], b: &[u8], buckets: &[usize]) -> usize {
+    buckets.iter().filter(|&&bucket| (a[bucket] as i32 - b[bucket] as i32).abs() > SIGNATURE_TOLERANCE).count()
+}
+
+/// Keeps only the marked columns that form a wide strip; small gaps in it are filled.
+fn wide_strips(columns: &[bool]) -> Vec<bool> {
+    let min_width = MIN_STRIP_WIDTH.min(columns.len() / 10);
+    let mut strips = vec![false; columns.len()];
+    let mut strip: Option<(usize, usize)> = None; // first and last marked column
+    for x in 0..=columns.len() {
+        let marked = columns.get(x).copied().unwrap_or(false);
+        if let Some((first, last)) = strip {
+            if x == columns.len() || x - last > SIGNATURE_BUCKET_WIDTH {
+                if last + 1 - first >= min_width {
+                    strips[first..=last].fill(true);
+                }
+                strip = None;
+            }
+        }
+        if marked {
+            strip = Some((strip.map_or(x, |(first, _)| first), x));
+        }
+    }
+    strips
+}
+
+/// Marks the neighbours of marked columns too: a strip such as a minimap has columns that
+/// happened not to differ yet.
+fn widened(columns: &[bool]) -> Vec<bool> {
+    (0..columns.len())
+        .map(|x| {
+            let near = x.saturating_sub(SIGNATURE_BUCKET_WIDTH)..(x + SIGNATURE_BUCKET_WIDTH + 1).min(columns.len());
+            columns[near].contains(&true)
+        })
+        .collect()
 }
 
 fn allowed_odd_buckets(bucket_count: usize) -> usize {
@@ -404,25 +553,50 @@ fn rows_equal(a: &[u8], b: &[u8]) -> bool {
 
 /// `true` when the new frame shows the same thing as the previous one, apart from a
 /// few rows (a caret blink or a small animation).
-fn frames_match_unmoved(previous: &AnalysedFrame, current: &AnalysedFrame, independent: Option<&[bool]>) -> bool {
+fn frames_match_unmoved(previous: &AnalysedFrame, current: &AnalysedFrame, rules: Rules) -> bool {
     let rows = previous.image.height() as usize;
     let matching = (0..rows).filter(|&row| previous.rows_match(row, current, row)).count();
     if (matching as f64) < MIN_MATCH_RATIO * rows as f64 {
         return false;
     }
     // A list that moved by whole rows also gets here, when its rows differ by a digit.
-    let comparison = compare(previous, current, 0..rows, 0, independent);
+    let comparison = compare(previous, current, 0..rows, 0, rules);
     comparison.changed_rows * CHANGED_ROWS_DIVISOR_UNMOVED <= comparison.textured_rows
 }
 
+/// Copies of two frames in which the columns that are the same in both are painted white, or
+/// `None` when there is nothing in those columns anyway.
+fn hide_still_columns(previous: &AnalysedFrame, current: &AnalysedFrame) -> Option<(AnalysedFrame, AnalysedFrame)> {
+    let width = previous.image.width() as usize;
+    let rows = previous.image.height() as usize;
+    let mut changed_rows = vec![0usize; width];
+    let mut has_content = vec![false; width];
+    for row in 0..rows {
+        let pixels = previous.row(row).as_chunks::<4>().0.iter().zip(current.row(row).as_chunks::<4>().0.iter());
+        for (x, ((old, new), top)) in pixels.zip(previous.row(0).as_chunks::<4>().0.iter()).enumerate() {
+            changed_rows[x] += usize::from(!pixels_match(old, new));
+            has_content[x] |= !pixels_match(old, top);
+        }
+    }
+    let still: Vec<bool> = changed_rows.iter().map(|&changed| changed * STILL_COLUMN_ROWS_DIVISOR <= rows).collect();
+    if (0..width).filter(|&x| still[x] && has_content[x]).count() < MIN_PANEL_COLUMNS {
+        return None;
+    }
+    let paint_over = |frame: &AnalysedFrame| {
+        let mut image = frame.image.clone();
+        for row in image.chunks_exact_mut(width * 4) {
+            for (pixel, _) in row.as_chunks_mut::<4>().0.iter_mut().zip(&still).filter(|(_, &is_still)| is_still) {
+                *pixel = [255; 4];
+            }
+        }
+        AnalysedFrame::new(image)
+    };
+    Some((paint_over(previous), paint_over(current)))
+}
+
 /// Finds the fixed rows and how far the band between them scrolled up, or `None` when
-/// no shift lines the frames up. `small_step` and `independent`: see `add_small_step`.
-fn find_scroll(
-    previous: &AnalysedFrame,
-    current: &AnalysedFrame,
-    independent: Option<&[bool]>,
-    small_step: bool,
-) -> Option<ScrollStep> {
+/// no shift lines the frames up.
+fn find_scroll(previous: &AnalysedFrame, current: &AnalysedFrame, rules: Rules) -> Option<ScrollStep> {
     let height = previous.image.height() as usize;
     // Counts the rows that are the same in both frames, from the top or from the bottom.
     let same_from_top = |same: fn(&[u8], &[u8]) -> bool| {
@@ -444,7 +618,7 @@ fn find_scroll(
         if fixed_top + fixed_bottom + MIN_TEXTURED_OVERLAP >= height {
             continue;
         }
-        let Some(step) = find_shift(previous, current, fixed_top, fixed_bottom, independent, small_step) else { continue };
+        let Some(step) = find_shift(previous, current, fixed_top, fixed_bottom, rules) else { continue };
         let better = best.as_ref().is_none_or(|b| step.odd_pixels_per_row + EQUALLY_GOOD_PIXELS_PER_ROW < b.odd_pixels_per_row);
         if better {
             best = Some(step);
@@ -459,10 +633,26 @@ fn find_shift(
     current: &AnalysedFrame,
     fixed_top: usize,
     fixed_bottom: usize,
-    independent: Option<&[bool]>,
-    small_step: bool,
+    rules: Rules,
 ) -> Option<ScrollStep> {
     let band = fixed_top..previous.image.height() as usize - fixed_bottom;
+
+    // Summary buckets that lie in columns which do not scroll along say nothing. In a small
+    // step those columns are not known yet, so then a few more odd buckets are allowed; the
+    // pixel check decides.
+    let width = previous.image.width() as usize;
+    let bucket_count = previous.signatures[0].len();
+    let used_buckets: Vec<usize> = (0..bucket_count)
+        .filter(|&bucket| {
+            let columns = bucket * width / bucket_count..((bucket + 1) * width / bucket_count).max(bucket * width / bucket_count + 1);
+            !rules.independent.is_some_and(|known| known[columns].contains(&true))
+        })
+        .collect();
+    let allowed_odd = if rules.small_step {
+        allowed_odd_buckets(bucket_count).max(bucket_count / MAX_IGNORED_COLUMNS_DIVISOR)
+    } else {
+        allowed_odd_buckets(bucket_count)
+    };
 
     // Pass 1: score every shift with the cheap signatures. A shift of `shift` means the
     // previous frame's row `row + shift` shows what the current frame shows at `row`.
@@ -473,13 +663,13 @@ fn find_shift(
         let allowed_misses = ((1.0 - MIN_MATCH_RATIO) * overlap as f64).floor() as usize;
         let (mut textured, mut misses, mut odd_buckets) = (0, 0, 0);
         for row in band.start..band.end - shift {
-            if !(previous.textured[row + shift] || current.textured[row]) {
+            if !counts(previous, current, row, shift, rules) {
                 continue;
             }
             textured += 1;
-            let odd = odd_buckets_in_row(&previous.signatures[row + shift], &current.signatures[row]);
+            let odd = odd_buckets_in_row(&previous.signatures[row + shift], &current.signatures[row], &used_buckets);
             odd_buckets += odd;
-            if odd > allowed_odd_buckets(current.signatures[row].len()) {
+            if odd > allowed_odd {
                 misses += 1;
                 if misses > allowed_misses {
                     break;
@@ -500,13 +690,21 @@ fn find_shift(
     let mut verified: Vec<(usize, Comparison)> = candidates
         .iter()
         .take(CANDIDATES_TO_VERIFY)
-        .map(|&(shift, _)| (shift, compare(previous, current, band.start..band.end - shift, shift, independent)))
-        .filter(|(_, comparison)| comparison.matches() && (small_step || comparison.nearly_identical()))
+        .map(|&(shift, _)| (shift, compare(previous, current, band.start..band.end - shift, shift, rules)))
+        .filter(|(_, comparison)| comparison.matches() && (comparison.nearly_identical() || (rules.small_step && comparison.differs_only_in_a_strip())))
         .collect();
     verified.sort_by_key(|&(shift, _)| shift);
     let fewest = verified.iter().map(|(_, c)| c.odd_pixels_per_row()).min_by(f64::total_cmp)?;
+    // In a small step a match may have differences. Then it has to stand out: in a list of
+    // similar rows many shifts fit about equally badly.
+    let is_best = |c: &Comparison| c.odd_pixels_per_row() <= fewest + EQUALLY_GOOD_PIXELS_PER_ROW;
+    let clean = verified.iter().any(|(_, c)| is_best(c) && c.nearly_identical());
+    let rivals = verified.iter().filter(|(_, c)| c.odd_pixels_per_row() < fewest * CLEARLY_BETTER).count();
+    if !clean && rivals > 1 {
+        return None;
+    }
     let (shift, comparison) =
-        verified.into_iter().find(|(_, c)| c.odd_pixels_per_row() <= fewest + EQUALLY_GOOD_PIXELS_PER_ROW)?;
+        verified.into_iter().find(|(_, c)| is_best(c))?;
     Some(ScrollStep {
         fixed_top,
         fixed_bottom,
@@ -514,6 +712,16 @@ fn find_shift(
         odd_pixels_per_row: comparison.odd_pixels_per_row(),
         unstable_columns: comparison.unstable_columns,
     })
+}
+
+/// Whether a row says anything about how well two frames fit: rows of one flat colour fit
+/// anywhere.
+fn counts(previous: &AnalysedFrame, current: &AnalysedFrame, row: usize, shift: usize, rules: Rules) -> bool {
+    if rules.blanks_may_fill {
+        !previous.nearly_blank[row + shift]
+    } else {
+        previous.textured[row + shift] || current.textured[row]
+    }
 }
 
 /// How well the rows of two frames fit at one shift. Only rows with something in them
@@ -525,6 +733,8 @@ struct Comparison {
     /// Rows with at least one differing pixel. Only columns that certainly do not belong
     /// to the content are left out: the known independent ones and a scrollbar.
     changed_rows: usize,
+    /// The same, with every wide unstable strip left out as well.
+    changed_rows_beside_strips: usize,
     /// All differing pixels, nothing left out.
     odd_pixels: usize,
     unstable_columns: Vec<bool>,
@@ -539,6 +749,10 @@ impl Comparison {
     /// Stricter than `matches`: hardly any row changed at all.
     fn nearly_identical(&self) -> bool {
         self.changed_rows * CHANGED_ROWS_DIVISOR <= self.textured_rows
+    }
+
+    fn differs_only_in_a_strip(&self) -> bool {
+        self.changed_rows_beside_strips * CHANGED_ROWS_DIVISOR <= self.textured_rows
     }
 
     fn odd_pixels_per_row(&self) -> f64 {
@@ -558,7 +772,7 @@ fn compare(
     current: &AnalysedFrame,
     rows: std::ops::Range<usize>,
     shift: usize,
-    independent: Option<&[bool]>,
+    rules: Rules,
 ) -> Comparison {
     /// What is known about one column: how many rows differ, how many of those lie in a
     /// long stretch, and the stretch being counted now.
@@ -569,7 +783,7 @@ fn compare(
         stretch: usize,
     }
     let width = previous.image.width() as usize;
-    let rows: Vec<usize> = rows.filter(|&row| previous.textured[row + shift] || current.textured[row]).collect();
+    let rows: Vec<usize> = rows.filter(|&row| counts(previous, current, row, shift, rules)).collect();
 
     let mut columns = vec![Column::default(); width];
     for &row in &rows {
@@ -599,22 +813,33 @@ fn compare(
     let outside_content: Vec<bool> = (0..width)
         .map(|x| {
             let like_a_scrollbar = columns[x].in_long_stretches * 2 >= columns[x].misses;
-            independent.is_some_and(|known| known[x]) || (unstable[x] && like_a_scrollbar)
+            rules.independent.is_some_and(|known| known[x]) || (unstable[x] && like_a_scrollbar)
         })
         .collect();
 
+    let strips = wide_strips(&unstable);
+
     let mut matching_rows = 0;
     let mut changed_rows = 0;
+    let mut changed_rows_beside_strips = 0;
     for &row in &rows {
         let (old, new) = (previous.row(row + shift), current.row(row));
         matching_rows += usize::from(rows_match_ignoring(old, new, Some(&unstable)));
-        let changed = old.as_chunks::<4>().0.iter().zip(new.as_chunks::<4>().0.iter()).zip(&outside_content);
-        changed_rows += usize::from(changed.into_iter().any(|((a, b), &outside)| !outside && !pixels_match(a, b)));
+        let (mut changed, mut changed_beside_strips) = (false, false);
+        for (x, (a, b)) in old.as_chunks::<4>().0.iter().zip(new.as_chunks::<4>().0.iter()).enumerate() {
+            if !outside_content[x] && !pixels_match(a, b) {
+                changed = true;
+                changed_beside_strips |= !strips[x];
+            }
+        }
+        changed_rows += usize::from(changed);
+        changed_rows_beside_strips += usize::from(changed_beside_strips);
     }
     Comparison {
         textured_rows: rows.len(),
         matching_rows,
         changed_rows,
+        changed_rows_beside_strips,
         odd_pixels: columns.iter().map(|column| column.misses).sum(),
         unstable_columns: unstable,
     }
@@ -917,14 +1142,19 @@ mod tests {
     }
 
     #[test]
-    fn columns_that_do_not_scroll_along_are_left_out_after_the_first_step() {
-        // Like an editor's minimap: the right 14 pixels show something else in each frame.
+    fn a_strip_that_does_not_scroll_along_is_left_out_after_the_first_step() {
+        // Like an editor's minimap with bright marks: the right 16 pixels are a pattern of
+        // blocks that moves at its own pace.
         let doc = document(2000, 0..0);
-        let noise = document(4000, 0..0);
         let with_minimap = |offset: u32| {
             let mut image = frame(&doc, offset, 400, None, None);
-            let strip = image::imageops::crop_imm(&noise, 30, 700 + offset / 9, 14, 400).to_image();
-            image::imageops::replace(&mut image, &strip, (WIDTH - 14) as i64, 0);
+            for y in 0..400 {
+                let block = (y + offset / 9) / 7;
+                let shade = if block.wrapping_mul(2_654_435_761) >> 8 & 3 == 0 { 60 } else { 250 };
+                for x in WIDTH - 16..WIDTH {
+                    image.put_pixel(x, y, Rgba([250, shade, shade, 255]));
+                }
+            }
             image
         };
         let mut stitcher = ScrollStitcher::new(with_minimap(0), 10_000);
@@ -994,5 +1224,151 @@ mod tests {
         }
         assert_eq!(stitcher.add_frame(at(150)), FrameOutcome::NoOverlap);
         assert_eq!(stitcher.add_frame(at(40)), FrameOutcome::MovedUp { shift: 53 * LIST_ROW });
+    }
+
+    /// Paints a picture over rows `rows` of a copy of `doc`.
+    fn with_picture(doc: &RgbaImage, rows: std::ops::Range<u32>) -> RgbaImage {
+        let mut image = doc.clone();
+        for y in rows {
+            for x in 0..WIDTH {
+                image.put_pixel(x, y, Rgba([(x * 2) as u8, (y * 3) as u8, 120, 255]));
+            }
+        }
+        image
+    }
+
+    #[test]
+    fn a_picture_that_loads_late_in_a_blank_place_is_taken_over() {
+        // The picture fills most of the frame.
+        let before = document(1200, 140..470);
+        let loaded = with_picture(&before, 140..470);
+        let header = bar(30, 200);
+        let at = |doc: &RgbaImage, offset| frame(doc, offset, 400, Some(&header), None);
+        let mut stitcher = ScrollStitcher::new(at(&before, 0), 10_000);
+        assert!(matches!(stitcher.add_small_step(at(&before, 50)), FrameOutcome::Appended { shift: 50, .. }));
+        // It loads during the next step. A large step does not trust that, a small one does.
+        assert_eq!(stitcher.add_frame(at(&loaded, 100)), FrameOutcome::NoOverlap);
+        assert!(matches!(stitcher.add_small_step(at(&loaded, 100)), FrameOutcome::Appended { shift: 50, .. }));
+        for offset in (200..=800).step_by(100) {
+            assert!(matches!(stitcher.add_frame(at(&loaded, offset)), FrameOutcome::Appended { .. }), "offset {offset}");
+        }
+        assert_eq!(stitcher.finish(), stack(&[&header, &loaded]));
+    }
+
+    #[test]
+    fn a_scrollbar_beside_a_blank_place_does_not_hide_that_a_picture_loaded() {
+        let before = document(1200, 140..470);
+        let loaded = with_picture(&before, 140..470);
+        // A thumb of 2 pixels wide and 60 rows high, next to where the picture appears.
+        let at = |doc: &RgbaImage, offset: u32| {
+            let mut image = frame(doc, offset, 400, None, None);
+            for y in 0..60 {
+                for x in WIDTH - 2..WIDTH {
+                    image.put_pixel(x, 200 + offset / 10 + y, Rgba([120, 120, 120, 255]));
+                }
+            }
+            image
+        };
+        let mut stitcher = ScrollStitcher::new(at(&before, 0), 10_000);
+        assert!(matches!(stitcher.add_small_step(at(&before, 50)), FrameOutcome::Appended { shift: 50, .. }));
+        assert!(matches!(stitcher.add_small_step(at(&loaded, 100)), FrameOutcome::Appended { shift: 50, .. }));
+        assert_eq!(stitcher.height(), 500);
+    }
+
+    #[test]
+    fn a_picture_that_loads_at_the_end_is_taken_over() {
+        let before = document(700, 450..600);
+        let loaded = with_picture(&before, 450..600);
+        let header = bar(30, 200);
+        let at = |doc: &RgbaImage, offset| frame(doc, offset, 400, Some(&header), None);
+        let mut stitcher = ScrollStitcher::new(at(&before, 0), 10_000);
+        assert_eq!(stitcher.add_frame(at(&loaded, 0)), FrameOutcome::Unchanged, "not in view yet");
+        for offset in [100, 200, 300] {
+            assert!(matches!(stitcher.add_small_step(at(&before, offset)), FrameOutcome::Appended { .. }));
+        }
+        assert_eq!(stitcher.add_small_step(at(&loaded, 300)), FrameOutcome::Unchanged);
+        assert_eq!(stitcher.finish(), stack(&[&header, &loaded]));
+    }
+
+    #[test]
+    fn content_that_changed_in_place_is_taken_over_after_going_back() {
+        // Here a placeholder with a pattern is replaced, so even a small step does not fit.
+        let before = document(1200, 0..0);
+        let loaded = with_picture(&before, 220..380);
+        let at = |doc: &RgbaImage, offset| frame(doc, offset, 400, None, None);
+        let mut stitcher = ScrollStitcher::new(at(&before, 0), 10_000);
+        assert!(matches!(stitcher.add_small_step(at(&before, 100)), FrameOutcome::Appended { .. }));
+        assert_eq!(stitcher.add_small_step(at(&loaded, 200)), FrameOutcome::NoOverlap);
+        assert!(stitcher.refresh_last(&at(&loaded, 100)));
+        for offset in (200..=800).step_by(100) {
+            assert!(matches!(stitcher.add_frame(at(&loaded, offset)), FrameOutcome::Appended { .. }), "offset {offset}");
+        }
+        assert_eq!(stitcher.finish(), loaded);
+    }
+
+    #[test]
+    fn replaced_content_is_not_taken_over() {
+        let doc = document(1200, 0..0);
+        let other = image::imageops::flip_horizontal(&doc);
+        let mut stitcher = ScrollStitcher::new(frame(&doc, 0, 400, None, None), 10_000);
+        assert!(matches!(stitcher.add_frame(frame(&doc, 100, 400, None, None)), FrameOutcome::Appended { .. }));
+        assert!(!stitcher.refresh_last(&frame(&other, 100, 400, None, None)));
+        assert_eq!(stitcher.finish(), image::imageops::crop_imm(&doc, 0, 0, WIDTH, 500).to_image());
+    }
+
+    #[test]
+    fn a_scroll_area_inside_the_content_is_not_taken_for_the_page() {
+        let doc = document(1500, 0..0);
+        let code = document(4000, 0..0);
+        // A code block that shows its own part of `code`, over rows 100 to 340 of the frame.
+        let with_code = |code_offset: u32| {
+            let mut image = frame(&doc, 100, 400, None, None);
+            let block = image::imageops::crop_imm(&code, 0, 2000 + code_offset, WIDTH, 240).to_image();
+            image::imageops::replace(&mut image, &block, 0, 100);
+            image
+        };
+        let mut stitcher = ScrollStitcher::new(frame(&doc, 0, 400, None, None), 10_000);
+        assert!(matches!(stitcher.add_frame(frame(&doc, 50, 400, None, None)), FrameOutcome::Appended { .. }));
+        assert!(stitcher.refresh_last(&frame(&doc, 50, 400, None, None)));
+        // The block comes into view and then scrolls by itself.
+        let mut stitcher = ScrollStitcher { latest: AnalysedFrame::new(with_code(0)), ..stitcher };
+        assert_eq!(stitcher.add_frame(with_code(60)), FrameOutcome::NoOverlap);
+        assert_eq!(stitcher.add_small_step(with_code(60)), FrameOutcome::NoOverlap);
+    }
+
+    #[test]
+    fn a_still_panel_beside_a_numbered_list_does_not_spoil_the_match() {
+        let list = numbered_list(150);
+        let panel = document(420, 200..420);
+        // The panel is as wide as the list, and like a navigation pane mostly at the top.
+        let at = |offset: u32| {
+            let mut image = RgbaImage::new(WIDTH * 2, 420);
+            image::imageops::replace(&mut image, &panel, 0, 0);
+            image::imageops::replace(&mut image, &frame(&list, offset, 420, None, None), WIDTH as i64, 0);
+            image
+        };
+        let last_offset = list.height() - 420;
+        let mut stitcher = ScrollStitcher::new(at(0), 10_000);
+        let mut offset = 63;
+        assert!(matches!(stitcher.add_small_step(at(offset)), FrameOutcome::Appended { shift: 63, .. }));
+        while offset < last_offset {
+            let shift = 189.min(last_offset - offset);
+            offset += shift;
+            assert!(matches!(stitcher.add_frame(at(offset)), FrameOutcome::Appended { shift: s, .. } if s == shift), "offset {offset}");
+        }
+        assert_eq!(stitcher.add_frame(at(offset)), FrameOutcome::Unchanged);
+        let image = stitcher.finish();
+        assert!(image::imageops::crop_imm(&image, WIDTH, 0, WIDTH, image.height()).to_image() == list);
+    }
+
+    #[test]
+    fn a_small_step_that_fits_nowhere_well_is_refused() {
+        // More than a frame further down in a list, which a small step never should be.
+        let list = numbered_list(200);
+        let mut stitcher = ScrollStitcher::new(frame(&list, 0, 420, None, None), 10_000);
+        for jumped_rows in [22, 35, 47, 61] {
+            let jumped = frame(&list, jumped_rows * LIST_ROW, 420, None, None);
+            assert_eq!(stitcher.add_small_step(jumped), FrameOutcome::NoOverlap, "{jumped_rows} rows");
+        }
     }
 }
