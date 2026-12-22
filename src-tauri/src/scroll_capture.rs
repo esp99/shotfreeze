@@ -66,6 +66,8 @@ const STABLE_TIME: Duration = Duration::from_millis(200);
 const MAX_SETTLE_TIME: Duration = Duration::from_millis(2000);
 /// How often the region is grabbed while the user scrolls by hand.
 const MANUAL_GRAB_INTERVAL: Duration = Duration::from_millis(100);
+/// After this long without a fitting picture the bar no longer names a direction.
+const DIRECTION_TRUST_TIME: Duration = Duration::from_secs(5);
 /// How often the user's keys and mouse are checked while waiting.
 const INPUT_POLL_INTERVAL: Duration = Duration::from_millis(15);
 /// Time for the hidden overlays to disappear from the screen before the first grab.
@@ -113,9 +115,13 @@ pub enum Phase {
     Stuck,
     /// The user scrolls by hand while the region is grabbed.
     Manual,
-    /// Manual scrolling went more than a screen between two grabs; the user should
+    /// Manual scrolling went more than a screen down between two grabs; the user should
     /// scroll back up a little.
     ManualLost,
+    /// The user scrolled back up; the capture goes on when they scroll down again.
+    ManualAbove,
+    /// The picture has fitted nowhere for a while: go back to the last part captured.
+    ManualUnknown,
     /// The capture is being saved.
     Saving,
 }
@@ -294,33 +300,63 @@ fn ask_what_to_do_when_stuck(stage: &Stage, stitcher: &ScrollStitcher) -> UserRe
 fn scroll_by_hand(stage: &Stage, stitcher: &mut ScrollStitcher, watcher: &mut UserWatcher) -> Result<SessionEnd, String> {
     watcher.clicks_stop = false;
     stage.publish(Phase::Manual, stitcher);
-    let mut lost = false;
+    let mut place = HandPlace::OnTrack;
+    let mut shown = Phase::Manual;
+    let mut lost_since = Instant::now();
     loop {
         if let Some(end) = watcher.wait(MANUAL_GRAB_INTERVAL) {
             return Ok(end);
         }
         let outcome = stitcher.add_frame(stage.grab()?);
-        if outcome != FrameOutcome::Unchanged {
-            eprintln!("Scrolling capture by hand: {outcome:?}");
+        if outcome == FrameOutcome::HeightLimitReached {
+            return Ok(SessionEnd::Keep);
         }
-        match outcome {
-            FrameOutcome::Appended { .. } => {
-                lost = false;
-                stage.publish(Phase::Manual, stitcher);
-            }
-            // Back on the last good frame after being lost.
-            FrameOutcome::Unchanged if lost => {
-                lost = false;
-                stage.publish(Phase::Manual, stitcher);
-            }
-            // The frame does not fit onto the last good one: scrolled too fast. Say so
-            // once; it fits again when the user scrolls back up.
-            FrameOutcome::NoOverlap if !lost => {
-                lost = true;
-                stage.publish(Phase::ManualLost, stitcher);
-            }
-            FrameOutcome::HeightLimitReached => return Ok(SessionEnd::Keep),
-            FrameOutcome::NoOverlap | FrameOutcome::Unchanged | FrameOutcome::MovedUp { .. } => {}
+        let previous = place;
+        place = place.after(outcome);
+        if place != previous {
+            eprintln!("Scrolling capture by hand: {outcome:?} -> {place:?}");
+            lost_since = Instant::now();
+        }
+        let phase = place.phase(lost_since.elapsed());
+        // Tell the bar when the text or the size changes, not ten times a second.
+        if phase != shown || matches!(outcome, FrameOutcome::Appended { .. }) {
+            shown = phase;
+            stage.publish(phase, stitcher);
+        }
+    }
+}
+
+/// Where the user is while scrolling by hand, compared with the last part captured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HandPlace {
+    OnTrack,
+    Above,
+    /// More than a screen further down.
+    Below,
+}
+
+impl HandPlace {
+    /// The place after one more picture.
+    fn after(self, outcome: FrameOutcome) -> HandPlace {
+        match (outcome, self) {
+            (FrameOutcome::MovedUp { .. }, _) => HandPlace::Above,
+            // Still above when the picture fits nowhere: above the start of the capture, or
+            // caught in the middle of moving.
+            (FrameOutcome::NoOverlap, HandPlace::Above) => HandPlace::Above,
+            // The stitcher looked through the whole image, so this is something new.
+            (FrameOutcome::NoOverlap, _) => HandPlace::Below,
+            _ => HandPlace::OnTrack,
+        }
+    }
+
+    /// What the bar says, given how long the user has been in this place. "Below" is only
+    /// a guess when the content itself changed, so after a while no direction is named.
+    fn phase(self, since: Duration) -> Phase {
+        match self {
+            HandPlace::OnTrack => Phase::Manual,
+            HandPlace::Above => Phase::ManualAbove,
+            HandPlace::Below if since < DIRECTION_TRUST_TIME => Phase::ManualLost,
+            HandPlace::Below => Phase::ManualUnknown,
         }
     }
 }
@@ -363,10 +399,10 @@ fn scroll_automatically(stage: &Stage, stitcher: &mut ScrollStitcher, watcher: &
                     notches = 3;
                 }
             }
-            FrameOutcome::MovedUp { .. } => {
-                // The user scrolled back up: go on down in small steps.
+            FrameOutcome::MovedUp { shift } => {
+                // The user scrolled back up: go down again, but not past the last good frame.
                 unchanged_in_a_row = 0;
-                notches = 1;
+                notches = notches_back_down(shift, pixels_per_notch);
                 before = frame;
             }
             FrameOutcome::NoOverlap if notches > 1 => {
@@ -533,6 +569,14 @@ fn next_step_notches(pixels_per_notch: f64, band_height: u32) -> u32 {
     }
     let wanted = (band_height as f64 * STEP_SHARE_OF_BAND / pixels_per_notch).floor() as u32;
     wanted.clamp(1, MAX_NOTCHES_PER_STEP)
+}
+
+/// How many notches lead back down over `shift` pixels, staying a little above the target.
+fn notches_back_down(shift: u32, pixels_per_notch: f64) -> u32 {
+    if pixels_per_notch < 1.0 {
+        return 1;
+    }
+    ((shift as f64 * 0.9 / pixels_per_notch) as u32).clamp(1, MAX_NOTCHES_PER_STEP)
 }
 
 /// Waits until the content has moved away from `before` and then stopped moving, and
@@ -903,5 +947,36 @@ mod tests {
         assert_eq!(pointer_place((800, 980), parking, bar, region, 1.5), PointerPlace::BarText);
         assert_eq!(pointer_place((1171, 980), parking, bar, region, 1.5), PointerPlace::BarButtons);
         assert_eq!(pointer_place((800, 930), parking, bar, region, 1.5), PointerPlace::Region);
+    }
+
+    #[test]
+    fn going_back_down_stops_short_of_the_last_frame() {
+        assert_eq!(notches_back_down(900, 100.0), 8);
+        assert_eq!(notches_back_down(100, 100.0), 1);
+        assert_eq!(notches_back_down(30_000, 100.0), MAX_NOTCHES_PER_STEP);
+        assert_eq!(notches_back_down(900, 0.0), 1);
+    }
+
+    #[test]
+    fn the_bar_names_the_direction_while_scrolling_by_hand() {
+        let appended = FrameOutcome::Appended { shift: 50, new_rows: 50, band_height: 700 };
+        let up = FrameOutcome::MovedUp { shift: 50 };
+        let soon = Duration::from_millis(300);
+        // The place and what the bar says after a series of pictures.
+        let after = |outcomes: &[FrameOutcome]| {
+            let place = outcomes.iter().fold(HandPlace::OnTrack, |place, &outcome| place.after(outcome));
+            place.phase(soon)
+        };
+        assert_eq!(after(&[appended]), Phase::Manual);
+        // One notch up, and down again.
+        assert_eq!(after(&[appended, up]), Phase::ManualAbove);
+        assert_eq!(after(&[appended, up, FrameOutcome::Unchanged]), Phase::Manual);
+        // Too fast down, back up too far, then further than the start, and down again.
+        assert_eq!(after(&[appended, FrameOutcome::NoOverlap]), Phase::ManualLost);
+        assert_eq!(after(&[appended, FrameOutcome::NoOverlap, up]), Phase::ManualAbove);
+        assert_eq!(after(&[appended, FrameOutcome::NoOverlap, up, FrameOutcome::NoOverlap]), Phase::ManualAbove);
+        assert_eq!(after(&[appended, FrameOutcome::NoOverlap, up, appended]), Phase::Manual);
+        // Nothing fits for a while: no direction any more.
+        assert_eq!(HandPlace::Below.phase(DIRECTION_TRUST_TIME), Phase::ManualUnknown);
     }
 }

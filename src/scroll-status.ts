@@ -3,7 +3,7 @@
 
 /** Mirrors `ScrollStatus` in `scroll_capture.rs`. */
 export interface ScrollStatus {
-  phase: 'scrolling' | 'paused' | 'stuck' | 'manual' | 'manualLost' | 'saving';
+  phase: 'scrolling' | 'paused' | 'stuck' | 'manual' | 'manualLost' | 'manualAbove' | 'manualUnknown' | 'saving';
   /** Height of the stitched image so far, in pixels. */
   height: number;
   width: number;
@@ -39,8 +39,10 @@ export function barContent(status: ScrollStatus): { text: string; buttons: BarBu
     case 'manual':
       return { text: `Scroll down slowly, then press Done · ${size}`, buttons: [DONE, CANCEL] };
     case 'manualLost':
-      // The capture cannot tell yet whether the user is above or below the last captured
-      // part, so the text names no direction.
+      return { text: `Too fast: scroll back up a little · ${size}`, buttons: [DONE, CANCEL] };
+    case 'manualAbove':
+      return { text: `Scroll down to go on · ${size}`, buttons: [DONE, CANCEL] };
+    case 'manualUnknown':
       return { text: `Lost the place: go back to the last part captured · ${size}`, buttons: [DONE, CANCEL] };
     case 'saving':
       return { text: `Saving ${size}…`, buttons: [] };

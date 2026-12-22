@@ -1,10 +1,11 @@
 ---
 id: TASK-39.3
 title: 'Scrolling by hand: say which way to scroll and recover after losing the place'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-12-22T18:10:52Z'
-updated_date: '2026-12-22T18:12:38Z'
+updated_date: '2026-12-22T18:57:48Z'
 labels:
   - capture
 milestone: m-3
@@ -41,3 +42,9 @@ The stitcher only looks for content that moved up (scroll_stitch.rs:312, shifts 
 4. scroll_automatically must handle MovedUp too: go on with one notch down.
 5. Stitcher tests: one notch up and down again, overshoot by half a band and recovery, a jump down by more than a band, sticky header in each case. Compare the finished image with the made-up source row by row.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Part A, 2026-12-22, old code, seen live: one notch up gives Lost the place; after overshooting upwards the bar keeps saying so while the user scrolls down, until the last frame fits again.
+<!-- SECTION:NOTES:END -->
