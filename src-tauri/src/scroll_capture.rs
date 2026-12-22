@@ -274,7 +274,7 @@ fn scroll_by_hand(
                 publish(app, Phase::ManualLost, width, stitcher.height());
             }
             FrameOutcome::HeightLimitReached => return Ok(SessionEnd::Keep),
-            FrameOutcome::NoOverlap | FrameOutcome::Unchanged => {}
+            FrameOutcome::NoOverlap | FrameOutcome::Unchanged | FrameOutcome::MovedUp { .. } => {}
         }
     }
 }
@@ -304,7 +304,8 @@ fn scroll_automatically(
             Ok(frame) => frame,
             Err(end) => return Ok(end),
         };
-        let outcome = stitcher.add_frame(frame.clone());
+        // After a single notch the new frame certainly overlaps the last one.
+        let outcome = if notches == 1 { stitcher.add_small_step(frame.clone()) } else { stitcher.add_frame(frame.clone()) };
         // One line per step in the terminal, to see why a capture ended.
         eprintln!("Scrolling capture: {notches} notch(es) -> {outcome:?}");
         match outcome {
@@ -326,6 +327,11 @@ fn scroll_automatically(
                 if pixels_per_notch == 0.0 {
                     notches = 3;
                 }
+            }
+            FrameOutcome::MovedUp { .. } => {
+                // The user scrolled back up: go on down in small steps.
+                notches = 1;
+                before = frame;
             }
             FrameOutcome::NoOverlap if notches > 1 => {
                 // Scrolled too far: go back up and try again with a smaller step.
