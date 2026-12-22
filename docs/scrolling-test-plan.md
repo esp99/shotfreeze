@@ -1,0 +1,72 @@
+# Live test plan: scrolling capture (TASK-39.6)
+
+Run part A before the Rust changes of TASK-39.2 to 39.5 (does the suspected fault really happen?), and all parts after them.
+
+## Before starting
+
+- The screen must be on and unlocked, and nobody may use the mouse or keyboard in parts A and B: the tests move the pointer, scroll and open windows.
+- One monitor at 150%, the other at 100%. TASK-21 needs the same setting, so check that too.
+- Free memory first (close large apps). Limit the compiler with `CARGO_BUILD_JOBS=2`.
+- Only when a release build is made: the owner quits the installed app from its tray menu first, because Windows does not let a running exe be replaced.
+
+```bash
+# Git Bash, in the project folder
+export PATH=$HOME/.cargo/bin:$PATH CARGO_BUILD_JOBS=2
+cargo test --manifest-path src-tauri/Cargo.toml
+# The app next to the installed one, with its own library and browser data
+export SNAPSHOT_MANAGER_ALLOW_SECOND_INSTANCE=1
+export SNAPSHOT_MANAGER_LIBRARY="$(cygpath -w "$PWD/.operator/scroll-test-library")"
+export WEBVIEW2_USER_DATA_FOLDER="$(cygpath -w "$PWD/.operator/scroll-test-webview")"
+export WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222
+npm.cmd run tauri dev
+# Only for part C
+npm.cmd run tauri build
+```
+
+Start captures with `invoke('capture_now')` over the DevTools port. `docs/handoff.md` lists the helpers in `.operator\scroll`. The terminal prints one line per scroll step.
+
+## What to capture
+
+| App | Content | Watch for |
+| --- | --- | --- |
+| Explorer | A folder with 300 or more items | Hover highlight, tooltip |
+| Edge | Long page with a sticky header | Header once |
+| Chrome | Same page, plus one with images that load late | Gaps, early end |
+| VS Code | File with 500 or more lines, some very short | Side panel, short lines taken for "no change" |
+| Chat-style page (local HTML) | Opens at its end; messages of different lengths, a code block that scrolls by itself under the middle, a blinking caret, a fixed input box | Only the last part captured, wheel caught by the code block, slow steps |
+
+Each on both monitors: a dragged area, and a click on the maximised window (the bar then lies inside the area).
+
+## A. Suspected faults, with a scripted pointer (the owner away)
+
+Mark each as seen or not seen.
+
+1. Move the pointer 10 px along the bar after two steps, area not maximised. Expected now: the capture pauses until the pointer is on the area.
+2. The same on a maximised window. Expected now: it ends after about two steps and saves a cut-off image.
+3. Explorer: move the pointer onto the list halfway. Expected now: matching fails and the image is cut off.
+4. By hand (`SNAPSHOT_MANAGER_SCROLL_TEST_NO_WHEEL=1`): scroll one notch up. Expected now: "Lost the place" although nothing was too fast. Then overshoot upwards and come back down.
+5. A page whose content is replaced halfway, and one over 30,000 px. Expected now: a cut-off image without a word.
+6. Click a link in the area to stop; press Esc with a dialog open in the page. Expected now: the page reacts as well.
+7. Press Stop at once and while a step is running, ten times each. Every click must count.
+8. With "Scroll inactive windows when hovering over them" off in Windows Settings (put it back afterwards): does the content scroll at all?
+
+## B. Normal captures with a still mouse (the owner away)
+
+Every app and area in the table. Record:
+
+- complete or not: last line present, no gap, no repeated rows, header and footer once;
+- seconds from the click to the saved image, per 1000 px of image height;
+- number of steps and how long each took, and whether steps reach the 2 s limit (moving content never counts as settled);
+- seconds from pressing Stop to the editor opening, for a tall image.
+
+TASK-16.4 measured 25 to 37 s per capture. About 20 captures therefore take 10 to 15 minutes of capturing, plus setting up the windows.
+
+## C. With the owner's hands (about 15 minutes)
+
+First let the owner do it without help, and note where they hesitate:
+
+1. Capture a long web page, a chat from its beginning, and an Explorer folder.
+2. Keep the hand on the mouse as usual. How often does it pause? Is it clear why and what to do?
+3. Reach for Stop halfway; reach for Cancel halfway.
+4. Scroll by hand, too fast on purpose, and find the way back.
+5. Say what is still difficult, and whether borrowing the pointer is acceptable (else TASK-39.7).
