@@ -67,8 +67,6 @@ const MIN_OVERLAP_DIVISOR: usize = 10;
 const SUDDENLY_FIXED_ROWS_DIVISOR: usize = 5;
 /// A column stands still when at most one row in this many differs between two frames.
 const STILL_COLUMN_ROWS_DIVISOR: usize = 50;
-/// At least this many still columns with something in them make a panel.
-const MIN_PANEL_COLUMNS: usize = 16;
 /// In a small step only a strip at least this wide may differ, such as a minimap (or a tenth
 /// of a narrow frame). The digits of a list are narrower.
 const MIN_STRIP_WIDTH: usize = 40;
@@ -261,17 +259,23 @@ impl ScrollStitcher {
             self.latest = current;
             return FrameOutcome::Unchanged;
         }
-        let mut found = find_scroll(&self.latest, &current, Rules { small_step, ..strict });
+        // From the strictest comparison to the most lenient one, so that a doubtful match never
+        // wins from an exact one. First everything as it is, then without what stands still...
+        let mut found = find_scroll(&self.latest, &current, strict);
         let hidden = if found.is_none() { hide_still_columns(&self.latest, &current) } else { None };
-        if let Some((before, after)) = &hidden {
-            // Line the frames up without a panel that stands still.
-            found = find_scroll(before, after, Rules { small_step, ..strict });
-        }
         let (before, after) = hidden.as_ref().map_or((&self.latest, &current), |(before, after)| (before, after));
+        if hidden.is_some() {
+            found = find_scroll(before, after, strict);
+        }
+        // ...and in a small step also with pictures that have loaded, or with a strip that
+        // does not scroll along.
         let mut pictures_loaded = false;
         if found.is_none() && small_step {
             found = find_scroll(before, after, Rules { blanks_may_fill: true, ..strict });
             pictures_loaded = found.is_some();
+        }
+        if found.is_none() && small_step {
+            found = find_scroll(before, after, Rules { small_step, ..strict });
         }
         let Some(step) = found else {
             // Perhaps the user scrolled up: then the new frame comes before the last one.
@@ -596,7 +600,7 @@ fn hide_still_columns(previous: &AnalysedFrame, current: &AnalysedFrame) -> Opti
         }
     }
     let still: Vec<bool> = changed_rows.iter().map(|&changed| changed * STILL_COLUMN_ROWS_DIVISOR <= rows).collect();
-    if (0..width).filter(|&x| still[x] && has_content[x]).count() < MIN_PANEL_COLUMNS {
+    if !(0..width).any(|x| still[x] && has_content[x]) {
         return None;
     }
     let paint_over = |frame: &AnalysedFrame| {
@@ -1401,6 +1405,23 @@ mod tests {
         assert_eq!(stitcher.add_frame(at(offset)), FrameOutcome::Unchanged);
         let image = stitcher.finish();
         assert!(image::imageops::crop_imm(&image, WIDTH, 0, WIDTH, image.height()).to_image() == list);
+    }
+
+    #[test]
+    fn the_edge_of_a_still_panel_does_not_spoil_the_match() {
+        let list = numbered_list(100);
+        // The area reaches 6 pixels into the panel beside the list, where icons are.
+        let at = |offset: u32| {
+            let mut image = RgbaImage::from_pixel(WIDTH + 6, 420, Rgba([255, 255, 255, 255]));
+            for y in (0..420).filter(|y| y % 30 < 12) {
+                (0..6).for_each(|x| image.put_pixel(x, y, Rgba([90, 90, 90, 255])));
+            }
+            image::imageops::replace(&mut image, &frame(&list, offset, 420, None, None), 6, 0);
+            image
+        };
+        let mut stitcher = ScrollStitcher::new(at(0), 10_000);
+        assert!(matches!(stitcher.add_small_step(at(56)), FrameOutcome::Appended { shift: 56, .. }));
+        assert!(matches!(stitcher.add_frame(at(56 + 252)), FrameOutcome::Appended { shift: 252, .. }));
     }
 
     #[test]
