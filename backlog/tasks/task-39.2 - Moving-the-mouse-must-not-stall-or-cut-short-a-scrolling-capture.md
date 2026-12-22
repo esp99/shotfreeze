@@ -1,10 +1,11 @@
 ---
 id: TASK-39.2
 title: Moving the mouse must not stall or cut short a scrolling capture
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-12-22T18:10:50Z'
-updated_date: '2026-12-22T18:12:37Z'
+updated_date: '2026-12-22T18:57:47Z'
 labels:
   - capture
 milestone: m-3
@@ -46,3 +47,9 @@ The pointer counts as parked only on one exact pixel, 4 px from the left edge of
 7. src/scroll-status.ts, paused text: "Paused. Rest the mouse on the area or on this text to go on". Check that it fits with the size, else drop the size.
 8. Unit tests for pointer_place; update the module comment and docs/user-guide.md.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Part A, 2026-12-22, old code, seen live: (1) pointer moved 10 px along the bar: paused until the pointer was on the area. (2) Maximised window: ended after two unchanged steps and saved 1932 of about 8750 px. (3) Pointer moved onto an Explorer list: 2546 px saved, rows missing inside; the gaps have their own cause, TASK-39.8.
+<!-- SECTION:NOTES:END -->

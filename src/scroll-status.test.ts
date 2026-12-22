@@ -24,7 +24,8 @@ test('every phase except saving can be cancelled, and progress shows the size', 
   for (const phase of ['scrolling', 'paused', 'stuck', 'manual', 'manualLost'] as const) {
     assert.ok(at(phase).buttons.some((button) => button.action === 'cancel'), phase);
   }
-  for (const phase of ['scrolling', 'paused', 'manual', 'manualLost', 'saving'] as const) {
+  // "Paused" has no room for the size next to what to do.
+  for (const phase of ['scrolling', 'manual', 'manualLost', 'saving'] as const) {
     assert.match(at(phase).text, /800 × 5000 px/);
   }
 });

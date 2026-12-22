@@ -19,10 +19,13 @@
 //!    stitcher. The first step is one notch, which shows how many pixels a notch
 //!    scrolls; later steps scroll about half of the scrolling band, so consecutive
 //!    frames keep overlapping.
-//!    While the user moves the pointer off the region (and off the parking spot),
-//!    scrolling pauses, because the wheel would scroll whatever is under the pointer; it
-//!    continues when the pointer comes back onto the region. If the user leaves the
-//!    pointer on the region, the wheel is sent there and the pointer is not moved.
+//!    The user's hand is usually still on the mouse, so the pointer may be anywhere when
+//!    the next step is due (`PointerPlace`). A nudge of a few pixels changes nothing. If
+//!    the pointer went further along the bar's text or onto the region, the capture waits
+//!    until it rests, parks it again, and goes on. Over the bar's buttons, or outside the
+//!    region and the bar, the capture stays paused. The wheel is only ever sent in the
+//!    middle of the region, and only frames taken with the pointer off the region reach
+//!    the stitcher.
 //! 4. It stops at the end of the content or at the height limit, or when the user
 //!    presses Esc, clicks anywhere outside the control window, or presses Stop. What was
 //!    captured so far is saved like any other capture, and the after-capture action
@@ -72,6 +75,15 @@ const OVERLAY_HIDE_DELAY: Duration = Duration::from_millis(300);
 const WHEEL_DELIVERY_TIME: Duration = Duration::from_millis(60);
 /// Time for an app to drop its hover highlight once the pointer has left the region.
 const HOVER_FADE_TIME: Duration = Duration::from_millis(400);
+/// The pointer has to lie still this long before the app takes it back to its parking spot.
+const POINTER_REST_TIME: Duration = Duration::from_millis(500);
+/// How far from the bar's left edge the parking spot is, in logical pixels: far enough that
+/// a nudge leaves the pointer on the bar.
+const PARKING_INSET: f64 = 40.0;
+/// The pointer still counts as parked this many logical pixels from the parking spot.
+const PARKED_TOLERANCE: f64 = 6.0;
+/// The bar's right end, where Stop and Cancel are, in logical pixels.
+const BUTTONS_WIDTH: f64 = 140.0;
 /// Size of the control window in logical pixels (scaled with the monitor).
 const CONTROL_WIDTH: f64 = 560.0;
 const CONTROL_HEIGHT: f64 = 52.0;
@@ -95,7 +107,7 @@ pub struct ScrollTarget {
 pub enum Phase {
     /// The app is scrolling the content.
     Scrolling,
-    /// The pointer is off the region, so scrolling waits.
+    /// The user moved the pointer, so scrolling waits (see `wait_until_free_to_scroll`).
     Paused,
     /// Automatic scrolling made no progress; the bar asks what to do.
     Stuck,
@@ -193,20 +205,61 @@ fn run_session(app: &AppHandle, target: &ScrollTarget) -> Result<Option<RgbaImag
     let control_bounds = open_control_window(app, target)?;
     std::thread::sleep(OVERLAY_HIDE_DELAY);
 
-    let region = target.region;
-    let parking = parking_spot(control_bounds, target.monitor_scale);
-    input::move_pointer(parking.0, parking.1);
+    let stage = Stage { app, monitor: &monitor, target, bar: control_bounds, parking: parking_spot(control_bounds, target.monitor_scale) };
+    let pointer_before = input::pointer_position();
+    input::move_pointer(stage.parking);
+    let result = capture_on_stage(&stage);
+    // Put the pointer back where it was, unless the user has taken it elsewhere.
+    if let (Some(before), Some(now)) = (pointer_before, input::pointer_position()) {
+        if stage.place_of(now) == PointerPlace::Parked {
+            input::move_pointer(before);
+        }
+    }
+    result
+}
+
+/// What the steps of one capture need: where everything is on the screen.
+struct Stage<'a> {
+    app: &'a AppHandle,
+    monitor: &'a xcap::Monitor,
+    target: &'a ScrollTarget,
+    /// The control window.
+    bar: DesktopRect,
+    /// Where the pointer waits between wheel steps.
+    parking: (i32, i32),
+}
+
+impl Stage<'_> {
+    fn place_of(&self, pointer: (i32, i32)) -> PointerPlace {
+        pointer_place(pointer, self.parking, self.bar, self.target.region, self.target.monitor_scale)
+    }
+
+    /// Where the pointer is now. Windows does not tell while the screen is locked; then it
+    /// cannot have been moved either.
+    fn pointer_place_now(&self) -> PointerPlace {
+        input::pointer_position().map_or(PointerPlace::Parked, |pointer| self.place_of(pointer))
+    }
+
+    fn grab(&self) -> Result<RgbaImage, String> {
+        grab(self.monitor, self.target)
+    }
+
+    fn publish(&self, phase: Phase, stitcher: &ScrollStitcher) {
+        publish(self.app, phase, self.target.region.width, stitcher.height());
+    }
+}
+
+/// Scrolls and stitches; the pointer is already parked.
+fn capture_on_stage(stage: &Stage) -> Result<Option<RgbaImage>, String> {
     std::thread::sleep(HOVER_FADE_TIME);
+    let mut stitcher = ScrollStitcher::new(stage.grab()?, MAX_STITCHED_HEIGHT);
+    stage.publish(Phase::Scrolling, &stitcher);
+    let mut watcher = UserWatcher::new(stage.app, stage.bar);
 
-    let first = grab(&monitor, target)?;
-    let mut stitcher = ScrollStitcher::new(first, MAX_STITCHED_HEIGHT);
-    publish(app, Phase::Scrolling, region.width, stitcher.height());
-    let mut watcher = UserWatcher::new(app, control_bounds);
-
-    let mut end = scroll_automatically(app, &monitor, target, parking, &mut stitcher, &mut watcher)?;
+    let mut end = scroll_automatically(stage, &mut stitcher, &mut watcher)?;
     if end == SessionEnd::NoProgress {
-        end = match ask_what_to_do_when_stuck(app, target, &stitcher) {
-            UserRequest::ScrollByHand => scroll_by_hand(app, &monitor, target, &mut stitcher, &mut watcher)?,
+        end = match ask_what_to_do_when_stuck(stage, &stitcher) {
+            UserRequest::ScrollByHand => scroll_by_hand(stage, &mut stitcher, &mut watcher)?,
             UserRequest::Stop => SessionEnd::Keep,
             _ => SessionEnd::Discard,
         };
@@ -219,9 +272,9 @@ fn run_session(app: &AppHandle, target: &ScrollTarget) -> Result<Option<RgbaImag
 
 /// Shows "did not scroll" in the bar and waits for its buttons: Scroll by hand, Save as
 /// is (`Stop`), or Cancel. Esc counts as Cancel, since nothing was scrolled yet.
-fn ask_what_to_do_when_stuck(app: &AppHandle, target: &ScrollTarget, stitcher: &ScrollStitcher) -> UserRequest {
-    publish(app, Phase::Stuck, target.region.width, stitcher.height());
-    let state = app.state::<ScrollCaptureState>();
+fn ask_what_to_do_when_stuck(stage: &Stage, stitcher: &ScrollStitcher) -> UserRequest {
+    stage.publish(Phase::Stuck, stitcher);
+    let state = stage.app.state::<ScrollCaptureState>();
     input::forget_earlier_presses();
     loop {
         match state.take_request() {
@@ -238,40 +291,33 @@ fn ask_what_to_do_when_stuck(app: &AppHandle, target: &ScrollTarget, stitcher: &
 /// Manual fallback: the user scrolls, the region is grabbed every `MANUAL_GRAB_INTERVAL`,
 /// and each grab goes to the stitcher. Ends with Done (`Stop`) or Esc, which keep the
 /// image, or Cancel. Clicks do not end it, so the user can drag a scrollbar.
-fn scroll_by_hand(
-    app: &AppHandle,
-    monitor: &xcap::Monitor,
-    target: &ScrollTarget,
-    stitcher: &mut ScrollStitcher,
-    watcher: &mut UserWatcher,
-) -> Result<SessionEnd, String> {
+fn scroll_by_hand(stage: &Stage, stitcher: &mut ScrollStitcher, watcher: &mut UserWatcher) -> Result<SessionEnd, String> {
     watcher.clicks_stop = false;
-    let width = target.region.width;
-    publish(app, Phase::Manual, width, stitcher.height());
+    stage.publish(Phase::Manual, stitcher);
     let mut lost = false;
     loop {
         if let Some(end) = watcher.wait(MANUAL_GRAB_INTERVAL) {
             return Ok(end);
         }
-        let outcome = stitcher.add_frame(grab(monitor, target)?);
+        let outcome = stitcher.add_frame(stage.grab()?);
         if outcome != FrameOutcome::Unchanged {
             eprintln!("Scrolling capture by hand: {outcome:?}");
         }
         match outcome {
             FrameOutcome::Appended { .. } => {
                 lost = false;
-                publish(app, Phase::Manual, width, stitcher.height());
+                stage.publish(Phase::Manual, stitcher);
             }
             // Back on the last good frame after being lost.
             FrameOutcome::Unchanged if lost => {
                 lost = false;
-                publish(app, Phase::Manual, width, stitcher.height());
+                stage.publish(Phase::Manual, stitcher);
             }
             // The frame does not fit onto the last good one: scrolled too fast. Say so
             // once; it fits again when the user scrolls back up.
             FrameOutcome::NoOverlap if !lost => {
                 lost = true;
-                publish(app, Phase::ManualLost, width, stitcher.height());
+                stage.publish(Phase::ManualLost, stitcher);
             }
             FrameOutcome::HeightLimitReached => return Ok(SessionEnd::Keep),
             FrameOutcome::NoOverlap | FrameOutcome::Unchanged | FrameOutcome::MovedUp { .. } => {}
@@ -280,27 +326,16 @@ fn scroll_by_hand(
 }
 
 /// Scrolls with the wheel until the content ends, the user stops, or something fails.
-fn scroll_automatically(
-    app: &AppHandle,
-    monitor: &xcap::Monitor,
-    target: &ScrollTarget,
-    parking: (i32, i32),
-    stitcher: &mut ScrollStitcher,
-    watcher: &mut UserWatcher,
-) -> Result<SessionEnd, String> {
+fn scroll_automatically(stage: &Stage, stitcher: &mut ScrollStitcher, watcher: &mut UserWatcher) -> Result<SessionEnd, String> {
     let mut notches: u32 = 1;
     // The largest scroll per notch seen so far. A frame grabbed while the content was
     // still moving shows too small a shift; taking the largest value keeps steps safe.
     let mut pixels_per_notch: f64 = 0.0;
     let mut unchanged_in_a_row = 0;
     // The last settled frame, to tell when the next one starts to move.
-    let mut before = grab(monitor, target)?;
+    let mut before = stage.grab()?;
     for _ in 0..MAX_STEPS {
-        if let Some(end) = wait_for_pointer_on_region(app, target, parking, stitcher, watcher) {
-            return Ok(end);
-        }
-        scroll_region(target, parking, -(notches as i32));
-        let frame = match grab_when_settled(monitor, target, watcher, &before)? {
+        let frame = match scroll_step(stage, stitcher, watcher, -(notches as i32), &before)? {
             Ok(frame) => frame,
             Err(end) => return Ok(end),
         };
@@ -313,7 +348,7 @@ fn scroll_automatically(
                 unchanged_in_a_row = 0;
                 pixels_per_notch = pixels_per_notch.max(shift as f64 / notches as f64);
                 notches = next_step_notches(pixels_per_notch, band_height);
-                publish(app, Phase::Scrolling, target.region.width, stitcher.height());
+                stage.publish(Phase::Scrolling, stitcher);
                 before = frame;
             }
             FrameOutcome::Unchanged => {
@@ -330,13 +365,13 @@ fn scroll_automatically(
             }
             FrameOutcome::MovedUp { .. } => {
                 // The user scrolled back up: go on down in small steps.
+                unchanged_in_a_row = 0;
                 notches = 1;
                 before = frame;
             }
             FrameOutcome::NoOverlap if notches > 1 => {
                 // Scrolled too far: go back up and try again with a smaller step.
-                scroll_region(target, parking, notches as i32);
-                match grab_when_settled(monitor, target, watcher, &frame)? {
+                match scroll_step(stage, stitcher, watcher, notches as i32, &frame)? {
                     Ok(back) => before = back,
                     Err(end) => return Ok(end),
                 }
@@ -354,62 +389,137 @@ fn scroll_automatically(
     Ok(SessionEnd::Keep)
 }
 
-/// Returns at once while the pointer is on the region. Otherwise shows "paused" and
-/// waits until it comes back, or until the user ends the capture.
-fn wait_for_pointer_on_region(
-    app: &AppHandle,
-    target: &ScrollTarget,
-    parking: (i32, i32),
+/// One wheel step (negative scrolls down): waits until the pointer is free, scrolls, and
+/// returns the settled picture. `before` is the picture from before the step. As in
+/// `grab_when_settled`, the inner `Err` means that the user ended the capture.
+fn scroll_step(
+    stage: &Stage,
     stitcher: &ScrollStitcher,
     watcher: &mut UserWatcher,
-) -> Option<SessionEnd> {
-    let mut paused = false;
+    notches: i32,
+    before: &RgbaImage,
+) -> Result<Result<RgbaImage, SessionEnd>, String> {
+    if let Some(end) = wait_until_free_to_scroll(stage, stitcher, watcher) {
+        return Ok(Err(end));
+    }
+    scroll_region(stage, notches);
     loop {
-        if let Some(end) = watcher.check() {
-            return Some(end);
+        let frame = match grab_when_settled(stage, watcher, before)? {
+            Ok(frame) => frame,
+            Err(end) => return Ok(Err(end)),
+        };
+        // A pointer on the region highlights what is under it, so that picture is no good:
+        // park the pointer again and take another one.
+        if stage.pointer_place_now() != PointerPlace::Region {
+            return Ok(Ok(frame));
         }
-        // The parking spot counts as on the region: the app put the pointer there.
-        let on_region = input::pointer_position()
-            .is_none_or(|(x, y)| (x, y) == parking || contains(target.region, x, y));
-        if on_region {
-            if paused {
-                publish(app, Phase::Scrolling, target.region.width, stitcher.height());
-            }
-            return None;
-        }
-        if !paused {
-            paused = true;
-            publish(app, Phase::Paused, target.region.width, stitcher.height());
-        }
-        if let Some(end) = watcher.wait(Duration::from_millis(100)) {
-            return Some(end);
+        if let Some(end) = wait_until_free_to_scroll(stage, stitcher, watcher) {
+            return Ok(Err(end));
         }
     }
 }
 
-/// Where the pointer waits between wheel steps: inside the control window, near its left
-/// edge, where there are no buttons. The control window is excluded from capture, and
-/// a pointer over it does not hover the content being captured.
+/// Where the pointer is, as far as the next wheel step is concerned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PointerPlace {
+    /// Where the app put it, give or take a nudge.
+    Parked,
+    /// On the control bar, but not on its buttons.
+    BarText,
+    /// On or near the buttons: the user is about to press one.
+    BarButtons,
+    /// On the content being captured.
+    Region,
+    Elsewhere,
+}
+
+fn pointer_place(
+    pointer: (i32, i32),
+    parking: (i32, i32),
+    bar: DesktopRect,
+    region: DesktopRect,
+    scale: f64,
+) -> PointerPlace {
+    let (x, y) = pointer;
+    let tolerance = (PARKED_TOLERANCE * scale).round() as i32;
+    // The bar comes before the region, because it lies inside the region when a window
+    // fills the whole screen.
+    if contains(bar, x, y) {
+        let buttons_from = bar.x + bar.width as i32 - (BUTTONS_WIDTH * scale).round() as i32;
+        if (x - parking.0).abs() <= tolerance && (y - parking.1).abs() <= tolerance {
+            PointerPlace::Parked
+        } else if x >= buttons_from {
+            PointerPlace::BarButtons
+        } else {
+            PointerPlace::BarText
+        }
+    } else if contains(region, x, y) {
+        PointerPlace::Region
+    } else {
+        PointerPlace::Elsewhere
+    }
+}
+
+/// Returns at once while the pointer is parked. Otherwise shows "paused" and waits: until
+/// the pointer rests on the region or on the bar's text, and then parks it again; or until
+/// the user takes it there from elsewhere. Returns how the capture ends if the user ends it
+/// meanwhile.
+fn wait_until_free_to_scroll(stage: &Stage, stitcher: &ScrollStitcher, watcher: &mut UserWatcher) -> Option<SessionEnd> {
+    if let Some(end) = watcher.check() {
+        return Some(end);
+    }
+    if stage.pointer_place_now() == PointerPlace::Parked {
+        return None;
+    }
+    stage.publish(Phase::Paused, stitcher);
+    let mut last_position = input::pointer_position();
+    let mut resting_since = Instant::now();
+    loop {
+        if let Some(end) = watcher.wait(SETTLE_POLL_INTERVAL) {
+            return Some(end);
+        }
+        let position = input::pointer_position();
+        if position != last_position {
+            last_position = position;
+            resting_since = Instant::now();
+        }
+        let place = stage.pointer_place_now();
+        let may_take_over = matches!(place, PointerPlace::Region | PointerPlace::BarText);
+        if place != PointerPlace::Parked && !(may_take_over && resting_since.elapsed() >= POINTER_REST_TIME) {
+            continue;
+        }
+        input::move_pointer(stage.parking);
+        if place == PointerPlace::Region {
+            // Give the app time to drop the highlight under the pointer.
+            if let Some(end) = watcher.wait(HOVER_FADE_TIME) {
+                return Some(end);
+            }
+        }
+        stage.publish(Phase::Scrolling, stitcher);
+        return None;
+    }
+}
+
+/// Where the pointer waits between wheel steps: inside the control window, left of its
+/// buttons. The control window is excluded from capture, and a pointer over it does not
+/// hover the content being captured.
 fn parking_spot(control_bounds: DesktopRect, scale: f64) -> (i32, i32) {
-    let inset = (4.0 * scale).round() as i32;
+    let inset = (PARKING_INSET * scale).round() as i32;
     (control_bounds.x + inset, control_bounds.y + control_bounds.height as i32 / 2)
 }
 
-/// Sends wheel notches to the region (negative scrolls down). When the pointer is parked,
-/// it moves to the middle of the region for the wheel and back to the parking spot
-/// afterwards. When the user has put it on the region, the wheel goes there and the
-/// pointer stays where the user left it.
-fn scroll_region(target: &ScrollTarget, parking: (i32, i32), notches: i32) {
-    let parked = input::pointer_position().is_none_or(|position| position == parking);
-    if !parked {
-        input::wheel(notches);
-        return;
-    }
-    let region = target.region;
-    input::move_pointer(region.x + region.width as i32 / 2, region.y + region.height as i32 / 2);
+/// Sends wheel notches to the region (negative scrolls down): the pointer goes to the
+/// middle of the region for the wheel and then back to the parking spot. If the user moved
+/// the mouse in that moment, the pointer goes back by as much as they moved it, so for a
+/// hand on its way to Stop the pointer carries on from the bar.
+fn scroll_region(stage: &Stage, notches: i32) {
+    let region = stage.target.region;
+    let middle = (region.x + region.width as i32 / 2, region.y + region.height as i32 / 2);
+    input::move_pointer(middle);
     input::wheel(notches);
     std::thread::sleep(WHEEL_DELIVERY_TIME);
-    input::move_pointer(parking.0, parking.1);
+    let (x, y) = input::pointer_position().unwrap_or(middle);
+    input::move_pointer((stage.parking.0 + x - middle.0, stage.parking.1 + y - middle.1));
 }
 
 fn contains(rect: DesktopRect, x: i32, y: i32) -> bool {
@@ -430,8 +540,7 @@ fn next_step_notches(pixels_per_notch: f64, band_height: u32) -> u32 {
 /// frame. The outer `Result` is a grab failure; the inner `Err` means the user ended the
 /// capture meanwhile.
 fn grab_when_settled(
-    monitor: &xcap::Monitor,
-    target: &ScrollTarget,
+    stage: &Stage,
     watcher: &mut UserWatcher,
     before: &RgbaImage,
 ) -> Result<Result<RgbaImage, SessionEnd>, String> {
@@ -440,7 +549,7 @@ fn grab_when_settled(
     }
     let started = Instant::now();
     // Wait for the scroll to start: apps with smooth scrolling begin a little later.
-    let mut previous = grab(monitor, target)?;
+    let mut previous = stage.grab()?;
     while previous.as_raw() == before.as_raw() {
         if started.elapsed() > MAX_START_TIME {
             return Ok(Ok(previous));
@@ -448,7 +557,7 @@ fn grab_when_settled(
         if let Some(end) = watcher.wait(SETTLE_POLL_INTERVAL) {
             return Ok(Err(end));
         }
-        previous = grab(monitor, target)?;
+        previous = stage.grab()?;
     }
     // Then wait until the picture has stayed the same for `STABLE_TIME`.
     let mut stable_since = Instant::now();
@@ -456,7 +565,7 @@ fn grab_when_settled(
         if let Some(end) = watcher.wait(SETTLE_POLL_INTERVAL) {
             return Ok(Err(end));
         }
-        let current = grab(monitor, target)?;
+        let current = stage.grab()?;
         if current.as_raw() != previous.as_raw() {
             stable_since = Instant::now();
             previous = current;
@@ -664,7 +773,7 @@ mod input {
         }
     }
 
-    pub fn move_pointer(x: i32, y: i32) {
+    pub fn move_pointer((x, y): (i32, i32)) {
         // SAFETY: plain call without pointers.
         unsafe {
             let _ = SetCursorPos(x, y);
@@ -717,7 +826,7 @@ mod input {
 #[cfg(not(windows))]
 mod input {
     pub fn wheel(_notches: i32) {}
-    pub fn move_pointer(_x: i32, _y: i32) {}
+    pub fn move_pointer(_position: (i32, i32)) {}
     pub fn pointer_position() -> Option<(i32, i32)> {
         None
     }
@@ -749,5 +858,50 @@ mod tests {
         assert_eq!(next_step_notches(300.0, 400), 1);
         assert_eq!(next_step_notches(1.0, 5000), MAX_NOTCHES_PER_STEP);
         assert_eq!(next_step_notches(0.0, 500), MAX_NOTCHES_PER_STEP);
+    }
+
+    // A bar of 560 x 52 below a region of 1000 x 700, on a monitor at 100%.
+    const REGION: DesktopRect = DesktopRect { x: 100, y: 50, width: 1000, height: 700 };
+    const BAR: DesktopRect = DesktopRect { x: 320, y: 758, width: 560, height: 52 };
+
+    fn place(x: i32, y: i32) -> PointerPlace {
+        pointer_place((x, y), parking_spot(BAR, 1.0), BAR, REGION, 1.0)
+    }
+
+    #[test]
+    fn a_nudge_leaves_the_pointer_parked() {
+        assert_eq!(parking_spot(BAR, 1.0), (360, 784));
+        for (x, y) in [(360, 784), (354, 784), (366, 790)] {
+            assert_eq!(place(x, y), PointerPlace::Parked, "{x},{y}");
+        }
+    }
+
+    #[test]
+    fn the_rest_of_the_bar_is_text_or_buttons() {
+        assert_eq!(place(370, 784), PointerPlace::BarText);
+        assert_eq!(place(320, 758), PointerPlace::BarText);
+        assert_eq!(place(739, 784), PointerPlace::BarText);
+        assert_eq!(place(740, 784), PointerPlace::BarButtons);
+        assert_eq!(place(879, 809), PointerPlace::BarButtons);
+    }
+
+    #[test]
+    fn outside_the_bar_only_the_region_counts() {
+        assert_eq!(place(600, 400), PointerPlace::Region);
+        assert_eq!(place(600, 754), PointerPlace::Elsewhere, "the gap between region and bar");
+        assert_eq!(place(1100, 400), PointerPlace::Elsewhere);
+        assert_eq!(place(-50, 400), PointerPlace::Elsewhere);
+    }
+
+    #[test]
+    fn a_bar_inside_the_region_is_still_the_bar() {
+        // A maximised window on a monitor at 150%.
+        let region = DesktopRect { x: 0, y: 0, width: 1920, height: 1032 };
+        let bar = DesktopRect { x: 540, y: 942, width: 840, height: 78 };
+        let parking = parking_spot(bar, 1.5);
+        assert_eq!(pointer_place(parking, parking, bar, region, 1.5), PointerPlace::Parked);
+        assert_eq!(pointer_place((800, 980), parking, bar, region, 1.5), PointerPlace::BarText);
+        assert_eq!(pointer_place((1171, 980), parking, bar, region, 1.5), PointerPlace::BarButtons);
+        assert_eq!(pointer_place((800, 930), parking, bar, region, 1.5), PointerPlace::Region);
     }
 }

@@ -26,7 +26,7 @@ export function barContent(status: ScrollStatus): { text: string; buttons: BarBu
     case 'scrolling':
       return { text: `Scrolling, leave the mouse still… ${size}`, buttons: [STOP, CANCEL] };
     case 'paused':
-      return { text: `Paused · point at the area to go on · ${size}`, buttons: [STOP, CANCEL] };
+      return { text: 'Paused. Rest the mouse on the area or on this text to go on', buttons: [STOP, CANCEL] };
     case 'stuck':
       return {
         text: 'Could not scroll this. Scroll it yourself?',
