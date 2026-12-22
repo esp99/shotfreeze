@@ -79,9 +79,9 @@ const CLEARLY_BETTER: f64 = 1.5;
 const NEARLY_BLANK_DIVISOR: usize = 50;
 /// How many rows must be the same in place to say that only pictures loaded.
 const MIN_ROWS_IN_PLACE: usize = 24;
-/// To take over changes in the last frame, at least one in this many of its rows must still
-/// be the same, so that it is certainly the same place.
-const SAME_PLACE_ROWS_DIVISOR: usize = 4;
+/// To go on from an earlier place, at least one in this many of the rows seen before must
+/// still be the same, so that the place is certain.
+const SAME_PLACE_ROWS_DIVISOR: usize = 3;
 /// How many rows of a frame are looked up when searching the whole image for it.
 const ROWS_TO_LOOK_UP: usize = 64;
 /// How many of the best signature matches are checked pixel by pixel.
@@ -344,10 +344,12 @@ impl ScrollStitcher {
         }
     }
 
-    /// Takes over content that changed in place, such as a picture that has loaded since the
-    /// last good frame. `frame` must show the same place as that frame: the caller scrolled
-    /// back to it. Returns `false`, and changes nothing, when too little of it is the same.
-    pub fn refresh_last(&mut self, frame: &RgbaImage) -> bool {
+    /// Goes on from `frame`, taken after scrolling back to about the last good frame. Content
+    /// that changed since then, such as a picture that has loaded, is taken over. The frame
+    /// may lie a little higher than the last good one: at the end of the content a step down
+    /// is shorter than the same step back up. The rows below it are then taken off the image
+    /// and captured again. Returns `false`, and changes nothing, when the place is not sure.
+    pub fn resume_from(&mut self, frame: &RgbaImage) -> bool {
         if self.full || frame.dimensions() != (self.width, self.frame_height) {
             return false;
         }
@@ -355,11 +357,26 @@ impl ScrollStitcher {
         // Only scrolling rows that had something in them count: a header is the same
         // everywhere, and a blank row is where a picture appears.
         let band = self.header_rows..self.frame_height as usize - self.footer_rows;
-        let textured: Vec<usize> = band.filter(|&row| !self.latest.nearly_blank[row]).collect();
-        let same = textured.iter().filter(|&&row| rows_equal(self.latest.row(row), current.row(row))).count();
-        if same < MIN_TEXTURED_OVERLAP || same * SAME_PLACE_ROWS_DIVISOR < textured.len() {
-            return false;
+        let image_rows = self.stitched_signatures.len();
+        let mut best: Option<(usize, f64)> = None; // (rows higher, share of rows that are the same)
+        for higher in 0..(band.len() / 2).min(image_rows.saturating_sub(self.stitched_until) + 1) {
+            let seen_before = (band.start..band.end - higher).filter(|&row| !self.latest.nearly_blank[row]);
+            let (mut rows, mut same) = (0, 0);
+            for row in seen_before {
+                rows += 1;
+                same += usize::from(rows_equal(self.latest.row(row), current.row(row + higher)));
+            }
+            let share = same as f64 / rows.max(1) as f64;
+            if same >= MIN_TEXTURED_OVERLAP && best.is_none_or(|(_, best_share)| share > best_share) {
+                best = Some((higher, share));
+            }
         }
+        let Some((higher, _)) = best.filter(|&(_, share)| share * SAME_PLACE_ROWS_DIVISOR as f64 >= 1.0) else {
+            return false;
+        };
+        let rows_left = image_rows - higher;
+        self.stitched.truncate(rows_left * self.row_bytes());
+        self.stitched_signatures.truncate(rows_left);
         // The header is left alone: it was stitched from the first frame.
         self.overwrite_last_rows(&current, self.header_rows..self.stitched_until);
         self.latest = current;
@@ -1299,11 +1316,36 @@ mod tests {
         let mut stitcher = ScrollStitcher::new(at(&before, 0), 10_000);
         assert!(matches!(stitcher.add_small_step(at(&before, 100)), FrameOutcome::Appended { .. }));
         assert_eq!(stitcher.add_small_step(at(&loaded, 200)), FrameOutcome::NoOverlap);
-        assert!(stitcher.refresh_last(&at(&loaded, 100)));
+        assert!(stitcher.resume_from(&at(&loaded, 100)));
         for offset in (200..=800).step_by(100) {
             assert!(matches!(stitcher.add_frame(at(&loaded, offset)), FrameOutcome::Appended { .. }), "offset {offset}");
         }
         assert_eq!(stitcher.finish(), loaded);
+    }
+
+    #[test]
+    fn going_back_a_little_too_far_repeats_nothing() {
+        // A picture of blocks, which looks much the same a few rows higher.
+        let before = document(1400, 420..640);
+        let mut loaded = before.clone();
+        for y in 420..640 {
+            for x in 0..WIDTH {
+                loaded.put_pixel(x, y, Rgba([(x / 20 * 40) as u8, (y / 20 * 30) as u8, 90, 255]));
+            }
+        }
+        let header = bar(30, 200);
+        let at = |doc: &RgbaImage, offset| frame(doc, offset, 400, Some(&header), None);
+        let mut stitcher = ScrollStitcher::new(at(&before, 0), 10_000);
+        for offset in [100, 200, 300] {
+            assert!(matches!(stitcher.add_frame(at(&before, offset)), FrameOutcome::Appended { .. }));
+        }
+        assert_eq!(stitcher.add_frame(at(&loaded, 460)), FrameOutcome::NoOverlap);
+        // 32 rows higher than the last good frame.
+        assert!(stitcher.resume_from(&at(&loaded, 268)));
+        for offset in (368..=968).step_by(100).chain([1000]) {
+            assert!(matches!(stitcher.add_frame(at(&loaded, offset)), FrameOutcome::Appended { .. }), "offset {offset}");
+        }
+        assert!(stitcher.finish() == stack(&[&header, &loaded]));
     }
 
     #[test]
@@ -1312,7 +1354,7 @@ mod tests {
         let other = image::imageops::flip_horizontal(&doc);
         let mut stitcher = ScrollStitcher::new(frame(&doc, 0, 400, None, None), 10_000);
         assert!(matches!(stitcher.add_frame(frame(&doc, 100, 400, None, None)), FrameOutcome::Appended { .. }));
-        assert!(!stitcher.refresh_last(&frame(&other, 100, 400, None, None)));
+        assert!(!stitcher.resume_from(&frame(&other, 100, 400, None, None)));
         assert_eq!(stitcher.finish(), image::imageops::crop_imm(&doc, 0, 0, WIDTH, 500).to_image());
     }
 
@@ -1329,7 +1371,7 @@ mod tests {
         };
         let mut stitcher = ScrollStitcher::new(frame(&doc, 0, 400, None, None), 10_000);
         assert!(matches!(stitcher.add_frame(frame(&doc, 50, 400, None, None)), FrameOutcome::Appended { .. }));
-        assert!(stitcher.refresh_last(&frame(&doc, 50, 400, None, None)));
+        assert!(stitcher.resume_from(&frame(&doc, 50, 400, None, None)));
         // The block comes into view and then scrolls by itself.
         let mut stitcher = ScrollStitcher { latest: AnalysedFrame::new(with_code(0)), ..stitcher };
         assert_eq!(stitcher.add_frame(with_code(60)), FrameOutcome::NoOverlap);

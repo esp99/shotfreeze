@@ -453,7 +453,7 @@ fn scroll_automatically(stage: &Stage, stitcher: &mut ScrollStitcher, watcher: &
                 };
                 // Pictures may have loaded there since. Take them over, and try again with a
                 // smaller step.
-                let same_place = stitcher.refresh_last(&back);
+                let same_place = stitcher.resume_from(&back);
                 if notches == 1 {
                     wheel_place += 1;
                     retries_in_a_row += 1;
