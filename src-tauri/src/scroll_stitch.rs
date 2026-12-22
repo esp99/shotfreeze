@@ -173,7 +173,9 @@ impl ScrollStitcher {
     /// Height the finished image would have now.
     pub fn height(&self) -> u32 {
         let rows_stitched = self.stitched.len() / self.row_bytes();
-        (rows_stitched + self.frame_height as usize - self.stitched_until) as u32
+        // What `finish` adds below the stitched rows.
+        let rows_below = if self.full { self.footer_rows } else { self.frame_height as usize - self.stitched_until };
+        (rows_stitched + rows_below) as u32
     }
 
     fn row_bytes(&self) -> usize {
@@ -845,6 +847,7 @@ mod tests {
             outcome = stitcher.add_frame(frame(&doc, offset, 200, None, Some(&footer)));
         }
         assert_eq!(stitcher.add_frame(frame(&doc, offset + 100, 200, None, Some(&footer))), FrameOutcome::HeightLimitReached);
+        assert_eq!(stitcher.height(), 500);
         let image = stitcher.finish();
         assert_eq!(image.height(), 500);
         let top = image::imageops::crop_imm(&doc, 0, 0, WIDTH, 480).to_image();

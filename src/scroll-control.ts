@@ -23,6 +23,8 @@ function show(status: ScrollStatus | null) {
   if (!status) return;
   const content = barContent(status);
   message.textContent = content.text;
+  // A reason for a failure can be longer than one line.
+  message.classList.toggle('two-lines', status.phase === 'failed');
   // A status arrives after every scroll step. Replacing a button while it is held down
   // would lose the click, so the buttons stay unless they really change.
   if (!sameButtons(shownButtons, content.buttons)) {

@@ -30,6 +30,12 @@ body {
   text-overflow: ellipsis;
 }
 
+#message.two-lines {
+  white-space: normal;
+  max-height: 34px;
+  line-height: 17px;
+}
+
 #buttons {
   display: flex;
   gap: 6px;

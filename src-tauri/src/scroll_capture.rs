@@ -26,13 +26,16 @@
 //!    region and the bar, the capture stays paused. The wheel is only ever sent in the
 //!    middle of the region, and only frames taken with the pointer off the region reach
 //!    the stitcher.
-//! 4. It stops at the end of the content or at the height limit, or when the user
+//! 4. It stops at the end of the content, or at the height limit (the bar then says that
+//!    the rest is missing), or when the user
 //!    presses Esc, clicks anywhere outside the control window, or presses Stop. What was
 //!    captured so far is saved like any other capture, and the after-capture action
 //!    runs. Cancel throws it away.
 //! 5. Some apps ignore wheel input sent by other apps. When nothing moves at all, the bar
 //!    offers to go on by hand: the user scrolls, the region is grabbed about ten times a
 //!    second, and the same stitcher appends what scrolled into view (`scroll_by_hand`).
+//!    The bar offers the same when the pictures stop fitting together, for example because
+//!    the content changed; what was captured so far is kept.
 
 use crate::capture::DesktopRect;
 use crate::library::CaptureSource;
@@ -66,6 +69,10 @@ const STABLE_TIME: Duration = Duration::from_millis(200);
 const MAX_SETTLE_TIME: Duration = Duration::from_millis(2000);
 /// How often the region is grabbed while the user scrolls by hand.
 const MANUAL_GRAB_INTERVAL: Duration = Duration::from_millis(100);
+/// How long the bar says that the height limit was reached before the capture is saved.
+const LIMIT_MESSAGE_TIME: Duration = Duration::from_secs(4);
+/// How long the bar shows why a capture failed, unless the user closes it.
+const FAILURE_MESSAGE_TIME: Duration = Duration::from_secs(15);
 /// After this long without a fitting picture the bar no longer names a direction.
 const DIRECTION_TRUST_TIME: Duration = Duration::from_secs(5);
 /// How often the user's keys and mouse are checked while waiting.
@@ -113,6 +120,10 @@ pub enum Phase {
     Paused,
     /// Automatic scrolling made no progress; the bar asks what to do.
     Stuck,
+    /// The pictures no longer fit together; the bar asks what to do.
+    Lost,
+    /// The image is as tall as it may be, so the rest is missing.
+    LimitReached,
     /// The user scrolls by hand while the region is grabbed.
     Manual,
     /// Manual scrolling went more than a screen down between two grabs; the user should
@@ -124,15 +135,19 @@ pub enum Phase {
     ManualUnknown,
     /// The capture is being saved.
     Saving,
+    /// The capture failed; `ScrollStatus::error` says why.
+    Failed,
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScrollStatus {
     phase: Phase,
     /// Height of the stitched image so far, in pixels.
     height: u32,
     width: u32,
+    /// Only with `Phase::Failed`.
+    error: Option<String>,
 }
 
 /// A request from the control window's buttons. Stored as a number in an `AtomicU8`, so
@@ -176,6 +191,10 @@ enum SessionEnd {
     Discard,
     /// The content did not move at all: the app probably ignores synthetic wheel input.
     NoProgress,
+    /// The pictures no longer fit onto what was captured.
+    Lost,
+    /// The image reached its height limit, or the capture its number of steps.
+    LimitReached,
 }
 
 /// Starts a scrolling capture on a background thread. The caller holds the capture lock
@@ -197,7 +216,10 @@ pub fn start(app: &AppHandle, target: ScrollTarget) {
                 crate::overlay::save_capture(&app, image, source);
             }
             Ok(None) => {}
-            Err(error) => crate::overlay::report_failure(&app, error),
+            Err(error) => {
+                crate::overlay::report_failure(&app, error.clone());
+                show_failure(&app, error);
+            }
         }
         close_control_window(&app);
         state.status.lock().unwrap().take();
@@ -263,23 +285,30 @@ fn capture_on_stage(stage: &Stage) -> Result<Option<RgbaImage>, String> {
     let mut watcher = UserWatcher::new(stage.app, stage.bar);
 
     let mut end = scroll_automatically(stage, &mut stitcher, &mut watcher)?;
-    if end == SessionEnd::NoProgress {
-        end = match ask_what_to_do_when_stuck(stage, &stitcher) {
+    if matches!(end, SessionEnd::NoProgress | SessionEnd::Lost) {
+        end = match ask_how_to_go_on(stage, &stitcher, end) {
             UserRequest::ScrollByHand => scroll_by_hand(stage, &mut stitcher, &mut watcher)?,
             UserRequest::Stop => SessionEnd::Keep,
             _ => SessionEnd::Discard,
         };
     }
-    match end {
-        SessionEnd::Keep => Ok(Some(stitcher.finish())),
-        SessionEnd::Discard | SessionEnd::NoProgress => Ok(None),
+    if end == SessionEnd::LimitReached {
+        // Say that the rest is missing, long enough to read it.
+        stage.publish(Phase::LimitReached, &stitcher);
+        end = watcher.wait(LIMIT_MESSAGE_TIME).unwrap_or(SessionEnd::Keep);
     }
+    Ok((end != SessionEnd::Discard).then(|| stitcher.finish()))
 }
 
-/// Shows "did not scroll" in the bar and waits for its buttons: Scroll by hand, Save as
-/// is (`Stop`), or Cancel. Esc counts as Cancel, since nothing was scrolled yet.
-fn ask_what_to_do_when_stuck(stage: &Stage, stitcher: &ScrollStitcher) -> UserRequest {
-    stage.publish(Phase::Stuck, stitcher);
+/// Asks in the bar how to go on when scrolling did not work (`NoProgress`) or the place was
+/// lost (`Lost`), and waits for its buttons: Scroll by hand, Save as is (`Stop`), or Cancel.
+/// Esc cancels when nothing was scrolled yet, and otherwise saves what there is.
+fn ask_how_to_go_on(stage: &Stage, stitcher: &ScrollStitcher, end: SessionEnd) -> UserRequest {
+    let (phase, on_escape) = match end {
+        SessionEnd::Lost => (Phase::Lost, UserRequest::Stop),
+        _ => (Phase::Stuck, UserRequest::Cancel),
+    };
+    stage.publish(phase, stitcher);
     let state = stage.app.state::<ScrollCaptureState>();
     input::forget_earlier_presses();
     loop {
@@ -288,7 +317,7 @@ fn ask_what_to_do_when_stuck(stage: &Stage, stitcher: &ScrollStitcher) -> UserRe
             request => return request,
         }
         if input::escape_pressed() {
-            return UserRequest::Cancel;
+            return on_escape;
         }
         std::thread::sleep(INPUT_POLL_INTERVAL);
     }
@@ -309,7 +338,7 @@ fn scroll_by_hand(stage: &Stage, stitcher: &mut ScrollStitcher, watcher: &mut Us
         }
         let outcome = stitcher.add_frame(stage.grab()?);
         if outcome == FrameOutcome::HeightLimitReached {
-            return Ok(SessionEnd::Keep);
+            return Ok(SessionEnd::LimitReached);
         }
         let previous = place;
         place = place.after(outcome);
@@ -414,15 +443,18 @@ fn scroll_automatically(stage: &Stage, stitcher: &mut ScrollStitcher, watcher: &
                 notches = (notches / 2).max(1);
             }
             FrameOutcome::NoOverlap => {
-                // Even one notch jumped too far, or the content changed: keep what fits.
-                eprintln!("Scrolling capture: lost track of the content, stopping");
-                let scrolled_at_all = pixels_per_notch > 0.0;
-                return Ok(if scrolled_at_all { SessionEnd::Keep } else { SessionEnd::NoProgress });
+                // Even one notch jumped too far, or the content changed. Go back to the last
+                // part captured, so that scrolling by hand can go on from there.
+                eprintln!("Scrolling capture: lost track of the content");
+                if let Err(end) = scroll_step(stage, stitcher, watcher, 1, &frame)? {
+                    return Ok(end);
+                }
+                return Ok(SessionEnd::Lost);
             }
-            FrameOutcome::HeightLimitReached => return Ok(SessionEnd::Keep),
+            FrameOutcome::HeightLimitReached => return Ok(SessionEnd::LimitReached),
         }
     }
-    Ok(SessionEnd::Keep)
+    Ok(SessionEnd::LimitReached)
 }
 
 /// One wheel step (negative scrolls down): waits until the pointer is free, scrolls, and
@@ -629,6 +661,10 @@ fn find_monitor(name: &str) -> Result<xcap::Monitor, String> {
 
 /// Grabs the target region from the screen as it is now.
 fn grab(monitor: &xcap::Monitor, target: &ScrollTarget) -> Result<RgbaImage, String> {
+    // Test aid: SNAPSHOT_MANAGER_SCROLL_TEST_FAIL=1 acts as if the screen cannot be read.
+    if std::env::var_os("SNAPSHOT_MANAGER_SCROLL_TEST_FAIL").is_some() {
+        return Err("Could not grab the screen: this is a test".to_string());
+    }
     let region = target.region;
     let x = (region.x - target.monitor_bounds.x) as u32;
     let y = (region.y - target.monitor_bounds.y) as u32;
@@ -700,9 +736,32 @@ impl UserWatcher {
 
 /// Tells the control window what to show, and remembers it for a page that loads later.
 fn publish(app: &AppHandle, phase: Phase, width: u32, height: u32) {
-    let status = ScrollStatus { phase, height, width };
+    publish_status(app, ScrollStatus { phase, height, width, error: None });
+}
+
+fn publish_status(app: &AppHandle, status: ScrollStatus) {
+    let _ = app.emit_to(CONTROL_WINDOW_LABEL, "scroll-capture-status", &status);
     *app.state::<ScrollCaptureState>().status.lock().unwrap() = Some(status);
-    let _ = app.emit_to(CONTROL_WINDOW_LABEL, "scroll-capture-status", status);
+}
+
+/// Shows why the capture failed until the user closes the message. The library window gets
+/// the message too (`report_failure`), but it is usually hidden.
+fn show_failure(app: &AppHandle, error: String) {
+    if app.get_webview_window(CONTROL_WINDOW_LABEL).is_none() {
+        // The bar itself could not open.
+        return crate::show_main_window(app);
+    }
+    let state = app.state::<ScrollCaptureState>();
+    state.take_request();
+    input::forget_earlier_presses();
+    publish_status(app, ScrollStatus { phase: Phase::Failed, height: 0, width: 0, error: Some(error) });
+    let shown_at = Instant::now();
+    while shown_at.elapsed() < FAILURE_MESSAGE_TIME
+        && state.take_request() == UserRequest::Nothing
+        && !input::escape_pressed()
+    {
+        std::thread::sleep(INPUT_POLL_INTERVAL);
+    }
 }
 
 /// Opens the control window next to the region: below it if there is room on the
@@ -763,7 +822,7 @@ fn close_control_window(app: &AppHandle) {
 /// The current status, for a control page that has just loaded.
 #[tauri::command]
 pub fn scroll_capture_status(app: AppHandle) -> Option<ScrollStatus> {
-    *app.state::<ScrollCaptureState>().status.lock().unwrap()
+    app.state::<ScrollCaptureState>().status.lock().unwrap().clone()
 }
 
 /// Stop (keep what was captured), cancel (throw it away), or switch to scrolling by hand.

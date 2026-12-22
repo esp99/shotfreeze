@@ -1,10 +1,11 @@
 ---
 id: TASK-39.4
 title: Say why a scrolling capture ended and offer to go on when the place was lost
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-12-22T18:10:54Z'
-updated_date: '2026-12-22T18:12:38Z'
+updated_date: '2026-12-22T19:29:27Z'
 labels:
   - capture
 milestone: m-3
@@ -45,3 +46,9 @@ All endings look the same. When the frames stop matching, the capture is saved c
 5. src/scroll-status.ts: texts and buttons for lost, limitReached, failed; tests.
 6. Live: a test page whose content is replaced halfway gives Lost, a page over 30,000 px gives LimitReached.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Seen live 2026-12-22 on the new build: content replaced halfway gives Lost, Scroll by hand then went on without a gap (2761 px), Esc saved what was captured; a 38000 px page gave the limit message for 4 s and a 30000 px image; a simulated failure (SNAPSHOT_MANAGER_SCROLL_TEST_FAIL=1) showed its reason in the bar and closed.
+<!-- SECTION:NOTES:END -->

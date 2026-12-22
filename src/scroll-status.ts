@@ -3,10 +3,23 @@
 
 /** Mirrors `ScrollStatus` in `scroll_capture.rs`. */
 export interface ScrollStatus {
-  phase: 'scrolling' | 'paused' | 'stuck' | 'manual' | 'manualLost' | 'manualAbove' | 'manualUnknown' | 'saving';
+  phase:
+    | 'scrolling'
+    | 'paused'
+    | 'stuck'
+    | 'lost'
+    | 'limitReached'
+    | 'manual'
+    | 'manualLost'
+    | 'manualAbove'
+    | 'manualUnknown'
+    | 'saving'
+    | 'failed';
   /** Height of the stitched image so far, in pixels. */
   height: number;
   width: number;
+  /** Why the capture failed; only with `failed`. */
+  error?: string | null;
 }
 
 export interface BarButton {
@@ -19,6 +32,12 @@ export interface BarButton {
 const CANCEL: BarButton = { label: 'Cancel', action: 'cancel' };
 const STOP: BarButton = { label: 'Stop', action: 'stop', primary: true };
 const DONE: BarButton = { label: 'Done', action: 'stop', primary: true };
+/** The choices when the app cannot scroll on by itself. */
+const GO_ON: BarButton[] = [
+  { label: 'Scroll by hand', action: 'manual', primary: true },
+  { label: 'Save as is', action: 'stop' },
+  CANCEL,
+];
 
 export function barContent(status: ScrollStatus): { text: string; buttons: BarButton[] } {
   const size = `${status.width} × ${status.height} px`;
@@ -28,14 +47,11 @@ export function barContent(status: ScrollStatus): { text: string; buttons: BarBu
     case 'paused':
       return { text: 'Paused. Rest the mouse on the area or on this text to go on', buttons: [STOP, CANCEL] };
     case 'stuck':
-      return {
-        text: 'Could not scroll this. Scroll it yourself?',
-        buttons: [
-          { label: 'Scroll by hand', action: 'manual', primary: true },
-          { label: 'Save as is', action: 'stop' },
-          CANCEL,
-        ],
-      };
+      return { text: 'Could not scroll this. Scroll it yourself?', buttons: GO_ON };
+    case 'lost':
+      return { text: 'Lost the place. Go on yourself?', buttons: GO_ON };
+    case 'limitReached':
+      return { text: `Too long: the rest is not in the image · ${size}`, buttons: [{ ...STOP, label: 'Save now' }, CANCEL] };
     case 'manual':
       return { text: `Scroll down slowly, then press Done · ${size}`, buttons: [DONE, CANCEL] };
     case 'manualLost':
@@ -46,6 +62,11 @@ export function barContent(status: ScrollStatus): { text: string; buttons: BarBu
       return { text: `Lost the place: go back to the last part captured · ${size}`, buttons: [DONE, CANCEL] };
     case 'saving':
       return { text: `Saving ${size}…`, buttons: [] };
+    case 'failed':
+      return {
+        text: `Scrolling capture failed. ${status.error ?? ''}`.trim(),
+        buttons: [{ label: 'Close', action: 'cancel', primary: true }],
+      };
   }
 }
 

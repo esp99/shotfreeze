@@ -33,3 +33,19 @@ test('every phase except saving can be cancelled, and progress shows the size', 
     assert.match(at(phase).text, /800 × 5000 px/);
   }
 });
+
+test('when the place is lost the bar offers the same choices as when nothing scrolled', () => {
+  assert.deepEqual(at('lost').buttons.map((button) => button.label), ['Scroll by hand', 'Save as is', 'Cancel']);
+  assert.ok(sameButtons(at('lost').buttons, at('stuck').buttons));
+  assert.notEqual(at('lost').text, at('stuck').text);
+});
+
+test('the height limit says that the rest is missing', () => {
+  assert.match(at('limitReached').text, /the rest is not in the image/);
+});
+
+test('a failure shows its reason and can be closed', () => {
+  const content = barContent({ phase: 'failed', width: 0, height: 0, error: 'The monitor is gone' });
+  assert.match(content.text, /The monitor is gone/);
+  assert.deepEqual(content.buttons.map((button) => button.label), ['Close']);
+});
