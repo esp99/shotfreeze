@@ -1,6 +1,7 @@
 //! Delivers pictures of one part of a monitor through Windows Graphics Capture.
 //! The pictures stay in the graphics card's memory.
 
+use image::RgbaImage;
 use windows::core::{factory, Interface, Result};
 use windows::Graphics::Capture::{
     Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
@@ -146,6 +147,37 @@ impl ScreenSource {
         }
         frame.Close()?;
         Ok(picture)
+    }
+
+    /// Copies a picture from the graphics card into main memory.
+    pub fn read_picture(&self, picture: &ID3D11Texture2D) -> Result<RgbaImage> {
+        // SAFETY: the mapped memory is only read inside its rows and before Unmap.
+        unsafe {
+            let mut description = D3D11_TEXTURE2D_DESC::default();
+            picture.GetDesc(&mut description);
+            // Only a "staging" texture can be read by the processor.
+            description.Usage = D3D11_USAGE_STAGING;
+            description.BindFlags = 0;
+            description.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+            let mut copy = None;
+            self.device.CreateTexture2D(&description, None, Some(&mut copy))?;
+            let copy = copy.expect("set when the call succeeds");
+            self.context.CopyResource(&copy, picture);
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            self.context.Map(&copy, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+            let (width, height) = (description.Width, description.Height);
+            let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
+            for y in 0..height as usize {
+                // Rows can be padded, so each starts `RowPitch` bytes after the last.
+                let row = (mapped.pData as *const u8).add(y * mapped.RowPitch as usize);
+                for pixel in std::slice::from_raw_parts(row, width as usize * 4).chunks_exact(4) {
+                    // Windows stores blue, green, red.
+                    pixels.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
+                }
+            }
+            self.context.Unmap(&copy, 0);
+            Ok(RgbaImage::from_raw(width, height, pixels).expect("the size matches"))
+        }
     }
 }
 

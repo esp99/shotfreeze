@@ -16,6 +16,7 @@ mod scroll_capture;
 mod scroll_stitch;
 mod settings;
 mod tray;
+mod viewer;
 mod window_list;
 
 use hotkey::HotkeyStatus;
@@ -157,6 +158,13 @@ async fn save_thumbnail(app: AppHandle, request: tauri::ipc::Request<'_>) -> Res
     };
     let saved = app.state::<AppState>().library.save_edited_thumbnail(id, revision, png)?;
     Ok(saved)
+}
+
+/// Saves the length of a recording that a crash cut short. The library page reads it
+/// from the video.
+#[tauri::command]
+fn set_recording_duration(state: State<AppState>, id: String, duration_ms: u64) -> Result<(), String> {
+    state.library.set_recording_duration(&id, std::time::Duration::from_millis(duration_ms)).map(|_| ())
 }
 
 #[tauri::command]
@@ -319,6 +327,7 @@ fn main() {
             save_edits,
             stale_thumbnails,
             save_thumbnail,
+            set_recording_duration,
             library_folder,
             capture_now,
             capture_options::get_capture_options,

@@ -1,8 +1,9 @@
 // Main window: the capture library (a thumbnail grid, newest first) plus settings.
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { type CaptureMetadata, describeSource } from './captures';
+import { type CaptureMetadata, describeSource, readVideoDuration } from './captures';
 import { showContextMenu } from './context-menu';
+import { formatDuration } from './duration.ts';
 import { type StaleThumbnail, ThumbnailUpdater } from './thumbnails';
 
 interface HotkeyStatus {
@@ -113,20 +114,43 @@ function flashLabel(button: HTMLButtonElement, text: string) {
   window.setTimeout(() => (button.textContent = original), 1500);
 }
 
+/** The length shown on a recording's thumbnail. */
+function durationBadge(recording: CaptureMetadata): HTMLSpanElement {
+  const badge = document.createElement('span');
+  badge.className = 'duration';
+  const show = (ms: number) => (badge.textContent = `▶ ${formatDuration(ms / 1000)}`);
+  if (recording.durationMs !== undefined) {
+    show(recording.durationMs);
+    return badge;
+  }
+  // The app or the computer stopped during this recording. The video knows how far it got.
+  badge.textContent = '▶ unfinished';
+  readVideoDuration(`${protocolUrl}video/${recording.id}`).then(
+    (seconds) => {
+      const durationMs = Math.round(seconds * 1000);
+      show(durationMs);
+      return invoke('set_recording_duration', { id: recording.id, durationMs });
+    },
+    () => (badge.textContent = 'Cannot be played'),
+  ).catch(showCaptureError);
+  return badge;
+}
+
 function createCard(capture: CaptureMetadata): HTMLLIElement {
   const card = document.createElement('li');
   card.className = 'card';
 
   // The actions on a capture, shared by the card's buttons and its right-click menu.
-  const openInEditor = () => invoke('open_capture', { id: capture.id }).catch(showCaptureError);
+  const isRecording = capture.kind === 'recording';
+  const openLabel = isRecording ? 'Play' : 'Open in editor';
+  const openCapture = () => invoke('open_capture', { id: capture.id }).catch(showCaptureError);
   const copyImage = () => invoke('copy_capture_to_clipboard', { id: capture.id });
   const showInFolder = () => invoke('reveal_capture', { id: capture.id }).catch(showCaptureError);
-
 
   const open = document.createElement('button');
   open.type = 'button';
   open.className = 'thumbnail';
-  open.title = 'Open in editor';
+  open.title = openLabel;
   const image = document.createElement('img');
   image.src = thumbnailUrl(capture.id);
   image.alt = '';
@@ -138,7 +162,8 @@ function createCard(capture: CaptureMetadata): HTMLLIElement {
   image.width = capture.width;
   image.height = capture.height;
   open.append(image);
-  open.addEventListener('click', () => openInEditor());
+  if (isRecording) open.append(durationBadge(capture));
+  open.addEventListener('click', () => openCapture());
 
   const info = document.createElement('div');
   info.className = 'card-info';
@@ -152,15 +177,25 @@ function createCard(capture: CaptureMetadata): HTMLLIElement {
 
   const actions = document.createElement('div');
   actions.className = 'card-actions';
+  // A video cannot be put on the clipboard as a picture, so recordings have no Copy.
+  if (!isRecording) {
+    actions.append(
+      actionButton('Copy', (button) => {
+        copyImage()
+          .then(() => flashLabel(button, 'Copied'))
+          .catch(showCaptureError);
+      }),
+    );
+  }
   actions.append(
-    actionButton('Copy', (button) => {
-      copyImage()
-        .then(() => flashLabel(button, 'Copied'))
-        .catch(showCaptureError);
-    }),
     actionButton('Show in folder', showInFolder),
     actionButton('Delete', (button) => armOrDelete(button, capture.id)),
   );
+
+  const copyImageItem = {
+    label: 'Copy image',
+    run: () => void copyImage().then(() => showNotice('Image copied')).catch(showCaptureError),
+  };
 
   // Right-click (or the keyboard's menu key) opens the app's own menu for this capture.
   card.addEventListener('contextmenu', (event) => {
@@ -173,11 +208,8 @@ function createCard(capture: CaptureMetadata): HTMLLIElement {
       y = box.top + 12;
     }
     showContextMenu(x, y, [
-      { label: 'Open in editor', run: () => void openInEditor() },
-      {
-        label: 'Copy image',
-        run: () => void copyImage().then(() => showNotice('Image copied')).catch(showCaptureError),
-      },
+      { label: openLabel, run: () => void openCapture() },
+      ...(isRecording ? [] : [copyImageItem]),
       {
         label: 'Copy file path',
         run: () =>

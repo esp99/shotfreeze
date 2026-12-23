@@ -11,6 +11,19 @@
 //!     edits.json      editor annotations (only exists once the capture has been edited)
 //! ```
 //!
+//! A video recording has the same kind of folder with other files:
+//!
+//! ```text
+//!   20261224-101500-5e6f7a8b/
+//!     recording.mp4   the untouched recording
+//!     metadata.json   as above, with "kind": "recording", the duration, and whether it has sound
+//!     thumbnail.png   made from the first picture
+//! ```
+//!
+//! Its folder and metadata are written when the recording starts, still without a
+//! duration. If the app or the computer crashes, the recording is therefore in the library
+//! afterwards. While it is running it is left out of the list (`recording_now`).
+//!
 //! Once a capture has been edited, its thumbnail shows the edits (TASK-22). The library
 //! page draws it, as the editor would, and saves it with `save_edited_thumbnail`. To know
 //! which edits a thumbnail shows, it gets the same modification time as the `edits.json`
@@ -26,9 +39,11 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const ORIGINAL_FILE: &str = "original.png";
+const RECORDING_FILE: &str = "recording.mp4";
 const METADATA_FILE: &str = "metadata.json";
 const EDITS_FILE: &str = "edits.json";
 const THUMBNAIL_FILE: &str = "thumbnail.png";
@@ -71,17 +86,47 @@ pub struct CaptureMetadata {
     pub width: u32,
     pub height: u32,
     pub source: CaptureSource,
+    /// Captures from before recordings existed have no kind: they are images.
+    #[serde(default)]
+    pub kind: CaptureKind,
+    /// Length of a recording. Missing while it runs, and after a crash until the library
+    /// page has read it from the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    /// Whether a recording has a sound track.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_sound: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum CaptureKind {
+    #[default]
+    Image,
+    Recording,
+}
+
+impl CaptureKind {
+    /// The file that holds the capture itself.
+    fn file_name(self) -> &'static str {
+        match self {
+            CaptureKind::Image => ORIGINAL_FILE,
+            CaptureKind::Recording => RECORDING_FILE,
+        }
+    }
 }
 
 pub struct CaptureLibrary {
     root: PathBuf,
+    /// ID of the recording that is running, if any.
+    recording_now: Mutex<Option<String>>,
 }
 
 impl CaptureLibrary {
     /// Opens (and creates if needed) the library folder.
     pub fn open(root: PathBuf) -> io::Result<Self> {
         fs::create_dir_all(&root)?;
-        Ok(CaptureLibrary { root })
+        Ok(CaptureLibrary { root, recording_now: Mutex::new(None) })
     }
 
     pub fn root(&self) -> &Path {
@@ -98,6 +143,9 @@ impl CaptureLibrary {
             width: image.width(),
             height: image.height(),
             source,
+            kind: CaptureKind::Image,
+            duration_ms: None,
+            has_sound: false,
         };
 
         // Write everything into a temporary folder first, then rename it into place,
@@ -124,8 +172,81 @@ impl CaptureLibrary {
         Ok(metadata)
     }
 
-    /// Lists all captures, newest first. Folders without readable metadata are skipped.
+    /// Makes the folder for a recording that is about to start. The video goes to
+    /// `original_path`. Must be followed by `finish_recording` or `discard_recording`.
+    pub fn begin_recording(
+        &self,
+        (width, height): (u32, u32),
+        source: CaptureSource,
+        has_sound: bool,
+    ) -> Result<CaptureMetadata, String> {
+        let captured_at = Local::now();
+        let metadata = CaptureMetadata {
+            id: new_capture_id(captured_at),
+            captured_at,
+            width,
+            height,
+            source,
+            kind: CaptureKind::Recording,
+            duration_ms: None,
+            has_sound,
+        };
+        let mut recording_now = self.recording_now.lock().unwrap();
+        if recording_now.is_some() {
+            return Err("Another recording is still running".into());
+        }
+        let dir = self.root.join(&metadata.id);
+        fs::create_dir_all(&dir).map_err(|e| format!("Could not create the recording's folder: {e}"))?;
+        if let Err(error) = write_metadata(&dir, &metadata) {
+            let _ = fs::remove_dir_all(&dir);
+            return Err(error);
+        }
+        *recording_now = Some(metadata.id.clone());
+        Ok(metadata)
+    }
+
+    /// Saves a recording's thumbnail, made from its first picture.
+    pub fn save_recording_thumbnail(&self, id: &str, picture: &RgbaImage) -> Result<(), String> {
+        let png = thumbnail_as_png(picture)?;
+        write_file_atomically(&self.capture_dir(id)?.join(THUMBNAIL_FILE), &png)
+            .map_err(|e| format!("Could not save thumbnail: {e}"))
+    }
+
+    /// Completes the running recording, which then appears in the library.
+    pub fn finish_recording(&self, id: &str, duration: Duration) -> Result<CaptureMetadata, String> {
+        // Listed even if the duration cannot be written: the video itself is complete.
+        self.forget_running_recording(id);
+        self.set_recording_duration(id, duration)
+    }
+
+    /// Deletes a recording that was cancelled or did not start.
+    pub fn discard_recording(&self, id: &str) -> Result<(), String> {
+        let result = self.delete_capture(id);
+        self.forget_running_recording(id);
+        result
+    }
+
+    fn forget_running_recording(&self, id: &str) {
+        // `take_if` empties the slot only when it holds this recording.
+        self.recording_now.lock().unwrap().take_if(|running| running == id);
+    }
+
+    /// Writes a recording's duration into its metadata.
+    pub fn set_recording_duration(&self, id: &str, duration: Duration) -> Result<CaptureMetadata, String> {
+        let dir = self.capture_dir(id)?;
+        let mut metadata = read_metadata(&dir)?;
+        if metadata.kind != CaptureKind::Recording {
+            return Err(format!("Capture {id} is not a recording"));
+        }
+        metadata.duration_ms = Some(duration.as_millis() as u64);
+        write_metadata(&dir, &metadata)?;
+        Ok(metadata)
+    }
+
+    /// Lists all captures, newest first. Folders without readable metadata are skipped,
+    /// and so is a recording that is still running.
     pub fn list_captures(&self) -> Result<Vec<CaptureMetadata>, String> {
+        let running = self.recording_now.lock().unwrap().clone();
         let entries = fs::read_dir(&self.root).map_err(|e| format!("Could not read library: {e}"))?;
         let mut captures: Vec<CaptureMetadata> = entries
             // `flatten` drops entries that failed to read; `filter_map` keeps only the
@@ -134,6 +255,7 @@ impl CaptureLibrary {
             .filter(|entry| entry.path().is_dir())
             .filter(|entry| !entry.file_name().to_string_lossy().ends_with(PARTIAL_SUFFIX))
             .filter_map(|entry| read_metadata(&entry.path()).ok())
+            .filter(|capture| running.as_ref() != Some(&capture.id))
             .collect();
         captures.sort_by(|a, b| b.captured_at.cmp(&a.captured_at));
         Ok(captures)
@@ -143,8 +265,12 @@ impl CaptureLibrary {
         read_metadata(&self.capture_dir(id)?)
     }
 
+    /// The untouched capture: a PNG, or an MP4 for a recording.
     pub fn original_path(&self, id: &str) -> Result<PathBuf, String> {
-        Ok(self.capture_dir(id)?.join(ORIGINAL_FILE))
+        let dir = self.capture_dir(id)?;
+        // A capture whose metadata is damaged is still found as an image.
+        let kind = read_metadata(&dir).map(|metadata| metadata.kind).unwrap_or_default();
+        Ok(dir.join(kind.file_name()))
     }
 
     /// Returns the capture's thumbnail as PNG bytes. A missing one (for captures saved
@@ -281,8 +407,12 @@ fn original_thumbnail_png(dir: &Path) -> Result<Vec<u8>, String> {
     let original = image::open(dir.join(ORIGINAL_FILE))
         .map_err(|e| format!("Could not read the original image: {e}"))?
         .to_rgba8();
+    thumbnail_as_png(&original)
+}
+
+fn thumbnail_as_png(image: &RgbaImage) -> Result<Vec<u8>, String> {
     let mut png = Vec::new();
-    make_thumbnail(&original)
+    make_thumbnail(image)
         .write_to(&mut io::Cursor::new(&mut png), image::ImageFormat::Png)
         .map_err(|e| format!("Could not encode thumbnail: {e}"))?;
     Ok(png)
@@ -307,6 +437,11 @@ fn make_thumbnail(image: &RgbaImage) -> RgbaImage {
     // `thumbnail` averages the source pixels behind each output pixel: fast, and it keeps
     // thin lines and text readable better than plain sampling would.
     image::imageops::thumbnail(image, new_width, new_height)
+}
+
+fn write_metadata(dir: &Path, metadata: &CaptureMetadata) -> Result<(), String> {
+    let json = serde_json::to_vec_pretty(metadata).map_err(|e| e.to_string())?;
+    write_file_atomically(&dir.join(METADATA_FILE), &json).map_err(|e| format!("Could not save metadata: {e}"))
 }
 
 fn read_metadata(dir: &Path) -> Result<CaptureMetadata, String> {
@@ -364,6 +499,68 @@ mod tests {
         assert_eq!(reloaded, original, "PNG round trip must be pixel-exact");
         assert_eq!((saved.width, saved.height), (4, 3));
         assert_eq!(library.get_capture(&saved.id).unwrap(), saved);
+    }
+
+    #[test]
+    fn a_finished_recording_is_listed_with_its_duration() {
+        let temp = tempfile::tempdir().unwrap();
+        let library = CaptureLibrary::open(temp.path().to_path_buf()).unwrap();
+        let image = library.save_capture(&test_image(), monitor_source()).unwrap();
+
+        let started = library.begin_recording((640, 480), monitor_source(), true).unwrap();
+        let video = library.original_path(&started.id).unwrap();
+        assert!(video.ends_with("recording.mp4"));
+        fs::write(&video, b"video").unwrap();
+        library.save_recording_thumbnail(&started.id, &test_image()).unwrap();
+        assert_eq!(library.list_captures().unwrap(), vec![image.clone()], "a running recording is not listed");
+        assert!(library.begin_recording((640, 480), monitor_source(), true).is_err(), "only one at a time");
+
+        let finished = library.finish_recording(&started.id, Duration::from_millis(2500)).unwrap();
+        assert_eq!((finished.kind, finished.duration_ms, finished.has_sound), (CaptureKind::Recording, Some(2500), true));
+        assert_eq!(library.list_captures().unwrap(), vec![finished, image]);
+        assert!(!library.thumbnail_png(&started.id).unwrap().is_empty());
+        assert_eq!(fs::read(&video).unwrap(), b"video");
+        assert_eq!(library.stale_thumbnails().unwrap(), vec![]);
+    }
+
+    #[test]
+    fn a_recording_left_by_a_crash_is_listed_after_a_restart() {
+        let temp = tempfile::tempdir().unwrap();
+        let id = {
+            let library = CaptureLibrary::open(temp.path().to_path_buf()).unwrap();
+            library.begin_recording((640, 480), monitor_source(), false).unwrap().id
+        };
+        let library = CaptureLibrary::open(temp.path().to_path_buf()).unwrap();
+        let listed = library.list_captures().unwrap();
+        assert_eq!((listed[0].id.as_str(), listed[0].duration_ms), (id.as_str(), None));
+        library.set_recording_duration(&id, Duration::from_secs(7)).unwrap();
+        assert_eq!(library.get_capture(&id).unwrap().duration_ms, Some(7000));
+    }
+
+    #[test]
+    fn a_discarded_recording_leaves_nothing_behind() {
+        let temp = tempfile::tempdir().unwrap();
+        let library = CaptureLibrary::open(temp.path().to_path_buf()).unwrap();
+        let started = library.begin_recording((640, 480), monitor_source(), false).unwrap();
+        library.discard_recording(&started.id).unwrap();
+        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 0);
+        library.begin_recording((640, 480), monitor_source(), false).unwrap();
+    }
+
+    #[test]
+    fn metadata_without_a_kind_is_an_image() {
+        let old = r#"{"id":"20261205-143012-1a2b3c4d","capturedAt":"2026-12-05T14:30:12+01:00","width":4,"height":3,
+            "source":{"kind":"monitor","name":"DISPLAY1"}}"#;
+        let metadata: CaptureMetadata = serde_json::from_str(old).unwrap();
+        assert_eq!((metadata.kind, metadata.duration_ms, metadata.has_sound), (CaptureKind::Image, None, false));
+    }
+
+    #[test]
+    fn an_image_has_no_duration() {
+        let temp = tempfile::tempdir().unwrap();
+        let library = CaptureLibrary::open(temp.path().to_path_buf()).unwrap();
+        let image = library.save_capture(&test_image(), monitor_source()).unwrap();
+        assert!(library.set_recording_duration(&image.id, Duration::from_secs(1)).is_err());
     }
 
     #[test]

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-14T23:59:13Z'
-updated_date: '2026-12-23T23:21:55Z'
+updated_date: '2026-12-23T23:23:39Z'
 labels:
   - video
   - library
@@ -33,3 +33,14 @@ Recordings must be stored, listed and reopened like screenshots (decision-2), so
 - [ ] #5 An unfinished recording left by a crash appears in the library and plays up to where it stopped
 - [ ] #6 docs/user-guide.md describes where recordings are stored; library unit tests cover the new kind
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. library.rs: metadata gets kind (image by default, or recording), durationMs and hasSound. A recording gets its folder and metadata when it starts, so one left by a crash is listed; the running one is hidden. Finishing writes the duration; cancelling deletes the folder.
+2. Engine: hand the first picture to the caller for the poster (thumbnail.png).
+3. protocol.rs: route video/<id> with byte ranges, at most 4 MB per answer.
+4. Library page: duration badge, Play instead of Copy image. The duration of an unfinished recording is read by the page's video element and saved.
+5. A plain viewer window (viewer.html); TASK-18.4 adds trimming.
+6. Unit tests, user guide, live check over DevTools.
+<!-- SECTION:PLAN:END -->

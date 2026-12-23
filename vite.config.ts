@@ -11,7 +11,8 @@ export default defineConfig({
   },
   build: {
     // One page per kind of window: the library, the capture overlay, the editor, the
-    // scrolling capture control, the capture options panel, and the delayed-capture countdown.
+    // scrolling capture control, the capture options panel, the delayed-capture countdown, and the
+    // viewer for recordings.
     rollupOptions: {
       input: {
         main: 'index.html',
@@ -20,6 +21,7 @@ export default defineConfig({
         scrollControl: 'scroll-control.html',
         captureOptions: 'capture-options.html',
         captureCountdown: 'capture-countdown.html',
+        viewer: 'viewer.html',
       },
     },
   },

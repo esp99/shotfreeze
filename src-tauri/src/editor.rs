@@ -5,6 +5,7 @@
 //! `src/editor/`). It draws the untouched original with the capture's edits on top and
 //! saves the edits to `edits.json` through the `save_edits` command.
 
+use crate::library::CaptureKind;
 use crate::settings::{AnnotationStyle, EditorStyle, QuickStyle, MAX_QUICK_STYLES, STYLED_TOOLS};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -78,13 +79,17 @@ pub fn editor_ready_to_quit(app: AppHandle, window: WebviewWindow) {
     editor_finished_quitting(&app, window.label());
 }
 
-/// Opens a capture in the editor.
+/// Opens a capture in the editor, or a recording in the viewer.
 ///
 /// This is an `async` command because Tauri runs plain (non-async) commands on the main
 /// thread, and creating a window from there can deadlock on Windows.
 #[tauri::command]
 pub async fn open_capture(app: AppHandle, id: String) -> Result<(), String> {
-    open_editor_window(&app, &id)
+    let metadata = app.state::<AppState>().library.get_capture(&id)?;
+    match metadata.kind {
+        CaptureKind::Image => open_editor_window(&app, &id),
+        CaptureKind::Recording => crate::viewer::open_viewer_window(&app, &metadata),
+    }
 }
 
 /// Opens the editor window for a capture, or brings its window forward if it is already

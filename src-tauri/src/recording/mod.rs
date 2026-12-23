@@ -23,6 +23,7 @@ use std::sync::{mpsc, Arc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use image::RgbaImage;
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
 use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::Media::MediaFoundation::{MFShutdown, MFStartup, MFSTARTUP_FULL, MF_VERSION};
@@ -72,6 +73,8 @@ pub struct RecordingReport {
 /// A running recording. Dropping it without `stop` also finishes the file.
 pub struct Recording {
     started: Instant,
+    /// Frame 0, for a preview of the recording.
+    pub first_picture: RgbaImage,
     stop: Arc<AtomicBool>,
     // An Option so that `stop` can take the thread out and wait for it.
     thread: Option<JoinHandle<Result<RecordingReport, String>>>,
@@ -89,14 +92,16 @@ impl Recording {
             .spawn(move || {
                 // Declared first, so it shuts Windows' media functions down last.
                 let _media = MediaLibraries::start()?;
-                let session = Session::open(&options)?;
+                let mut session = Session::open(&options)?;
                 // The other side only hangs up if `start` itself is gone.
-                let _ = ready.send(session.started);
+                let _ = ready.send((session.started, session.first_picture.take()));
                 session.run(&thread_stop)
             })
             .map_err(|error| format!("Could not start the recording thread: {error}"))?;
         match when_ready.recv() {
-            Ok(started) => Ok(Self { started, stop, thread: Some(thread) }),
+            Ok((started, first_picture)) => {
+                Ok(Self { started, first_picture: first_picture.unwrap_or_default(), stop, thread: Some(thread) })
+            }
             // The thread ended without a sign, so it holds the reason.
             Err(_) => match join(thread) {
                 Err(reason) => Err(reason),
@@ -143,6 +148,8 @@ struct Session {
     monitor_bounds: DesktopRect,
     /// The latest picture of the screen, written again until a newer one arrives.
     picture: ID3D11Texture2D,
+    /// Frame 0 in main memory, until it is handed to `Recording`.
+    first_picture: Option<RgbaImage>,
     encoder: Encoder,
     /// `None` without sound, and after the sound device failed.
     sound: Option<SystemSound>,
@@ -187,12 +194,18 @@ impl Session {
             sound_problem: None,
             ended_early: None,
         };
+        // Without a preview the recording is still good, so a failure is only logged.
+        let first_picture = screen
+            .read_picture(&picture)
+            .inspect_err(|error| eprintln!("Could not read the first picture: {error}"))
+            .ok();
         let track = options.system_sound.then(SoundTrack::default);
         Ok(Self {
             screen,
             monitor,
             monitor_bounds,
             picture,
+            first_picture,
             encoder,
             sound,
             track,
