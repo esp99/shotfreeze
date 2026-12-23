@@ -1,9 +1,11 @@
 ---
 id: TASK-18.2
 title: Recordings in the library
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-12-14T23:59:13Z'
+updated_date: '2026-12-23T23:21:55Z'
 labels:
   - video
   - library

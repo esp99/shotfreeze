@@ -23,7 +23,7 @@ use std::sync::{mpsc, Arc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
+use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
 use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::Media::MediaFoundation::{MFShutdown, MFStartup, MFSTARTUP_FULL, MF_VERSION};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
@@ -159,33 +159,20 @@ impl Session {
         let (region, monitor, monitor_bounds) = find_area(options.region)?;
 
         let graphics = screen::open_graphics_device().map_err(explain("Could not open the graphics card"))?;
-        let device = graphics.0.clone();
-        let screen = ScreenSource::start(graphics, monitor, monitor_bounds, region, options.show_cursor)
-            .map_err(explain("Windows could not start capturing the screen"))?;
-        let picture = first_picture(&screen)?;
         let sound = if options.system_sound {
             Some(SystemSound::start().map_err(explain("Could not record the system sound"))?)
         } else {
             None
         };
-
-        // Encoders can also refuse at the first frame, so that frame is part of the attempt.
-        let open_encoder = |hardware: bool| {
-            let size = (region.width, region.height);
-            let encoder = Encoder::create(&device, &options.output, size, options.system_sound, hardware)?;
-            encoder.write_frame(&picture, 0)?;
-            Ok(encoder)
+        let start_screen = || {
+            let screen =
+                ScreenSource::start(graphics.clone(), monitor, monitor_bounds, region, options.show_cursor)
+                    .map_err(explain("Windows could not start capturing the screen"))?;
+            let picture = first_picture(&screen)?;
+            Ok((screen, picture))
         };
-        let hardware_attempt = if options.allow_hardware_encoder { open_encoder(true) } else { open_encoder(false) };
-        let encoder = hardware_attempt
-            .or_else(|error: windows::core::Error| {
-                eprintln!("The first video encoder did not start ({error}); trying the software encoder");
-                open_encoder(false)
-            })
-            .map_err(|error| {
-                remove_failed_file(&options.output);
-                explain("Could not start the video encoder")(error)
-            })?;
+        let (encoder, screen, picture) =
+            start_encoder(&graphics.0, options, region, start_screen).inspect_err(|_| remove_failed_file(&options.output))?;
 
         let (started, started_ticks) = (Instant::now(), clock_ticks());
         let mut clock = FrameClock::default();
@@ -298,6 +285,35 @@ fn find_area(region: DesktopRect) -> Result<(DesktopRect, HMONITOR, DesktopRect)
         return Err("The area to record must lie on one monitor".into());
     }
     Ok((even, monitor, bounds))
+}
+
+/// Opens the video file and writes frame 0. Tries the hardware encoder first.
+///
+/// Opening an encoder can take a second. The screen capture therefore starts after it;
+/// otherwise the video would begin with a picture from before that second.
+fn start_encoder(
+    device: &ID3D11Device,
+    options: &RecordingOptions,
+    region: DesktopRect,
+    start_screen: impl Fn() -> Result<(ScreenSource, ID3D11Texture2D), String>,
+) -> Result<(Encoder, ScreenSource, ID3D11Texture2D), String> {
+    let attempt = |hardware: bool| {
+        let failed = explain("Could not start the video encoder");
+        let size = (region.width, region.height);
+        let encoder =
+            Encoder::create(device, &options.output, size, options.system_sound, hardware).map_err(&failed)?;
+        let (screen, picture) = start_screen()?;
+        // An encoder can also refuse at the first frame, so that is part of the attempt.
+        encoder.write_frame(&picture, 0).map_err(&failed)?;
+        Ok((encoder, screen, picture))
+    };
+    if options.allow_hardware_encoder {
+        match attempt(true) {
+            Ok(started) => return Ok(started),
+            Err(reason) => eprintln!("{reason}; trying the software encoder"),
+        }
+    }
+    attempt(false)
 }
 
 fn first_picture(screen: &ScreenSource) -> Result<ID3D11Texture2D, String> {

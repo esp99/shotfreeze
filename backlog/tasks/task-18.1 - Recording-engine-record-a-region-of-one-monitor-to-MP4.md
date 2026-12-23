@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-14T23:58:20Z'
-updated_date: '2026-12-23T23:07:10Z'
+updated_date: '2026-12-23T23:21:53Z'
 labels:
   - video
 milestone: m-5
@@ -29,11 +29,11 @@ First building block of video recording (TASK-18, decision-2). A Rust module rec
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 A recording of a region, a whole monitor, and a region on the 150% monitor plays back in WebView2 at the right size, with the right content and duration
-- [ ] #2 Video is H.264 at a constant 30 fps (frames repeat while the screen is still) in an .mp4 file; with sound on, AAC system sound stays in step with the picture, including stretches of silence
+- [x] #2 Video is H.264 at a constant 30 fps (frames repeat while the screen is still) in an .mp4 file; with sound on, AAC system sound stays in step with the picture, including stretches of silence
 - [x] #3 The file is written as fragmented MP4: after the process is killed mid-recording, the part before the last fragment still plays
-- [ ] #4 The mouse pointer is in the video by default and can be turned off; no yellow capture border shows on screen
+- [x] #4 The mouse pointer is in the video by default and can be turned off; no yellow capture border shows on screen
 - [x] #5 The hardware encoder is used when available, with the software encoder as fallback; dropped or late frames are counted and reported to the caller
-- [ ] #6 Starting fails with a clear error when the region crosses monitors, has no area, or the encoder or audio device cannot start; stop always finishes the file
+- [x] #6 Starting fails with a clear error when the region crosses monitors, has no area, or the encoder or audio device cannot start; stop always finishes the file
 - [x] #7 Timing and audio padding logic have unit tests; cargo test passes
 <!-- AC:END -->
 
@@ -60,4 +60,6 @@ First building block of video recording (TASK-18, decision-2). A Rust module rec
 - Pointer on and off differ only at the pointer; a GDI grab shows no border, but GDI may not see it.
 Decisions: smallest area 48x48 (the encoder refuses 32); an odd size loses one pixel; sound continues as silence if the device fails; recording ends and is saved if the monitor changes.
 Open: AC 1 at 150%; AC 2 with moving content; AC 4 pointer moving and border by eye; AC 6 without a sound device.
+
+2026-12-24, live: moving page and pointer recorded in step (picture about 70 ms and tones about 30 ms after the event, no drift). Found and fixed: the first frames were over a second old, because the capture started before the encoder opened. Border proven absent in a desktop-duplication grab (control with border turned the edge red). Without a sound device the start fails with a reason; losing it mid-recording continues in silence and is reported. Only AC 1 at 150% is open.
 <!-- SECTION:NOTES:END -->
