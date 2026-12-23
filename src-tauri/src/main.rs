@@ -9,6 +9,9 @@ mod hotkey;
 mod library;
 mod overlay;
 mod protocol;
+// Not used by the app until TASK-18.3 adds the way to start a recording.
+#[allow(dead_code)]
+mod recording;
 mod scroll_capture;
 mod scroll_stitch;
 mod settings;

@@ -1,0 +1,68 @@
+//! Runs the recording engine without the app, for testing. Run from `src-tauri`:
+//!
+//! ```text
+//! cargo run --release --example record_region -- <left> <top> <width> <height> <seconds> <out.mp4> [--sound] [--no-cursor] [--software]
+//! ```
+//!
+//! The rectangle is in physical desktop pixels and must lie on one monitor.
+
+#[allow(dead_code)]
+#[path = "../src/capture.rs"]
+mod capture;
+#[allow(dead_code)]
+#[path = "../src/recording/mod.rs"]
+mod recording;
+
+use std::time::{Duration, Instant};
+
+use windows::Win32::Foundation::FILETIME;
+use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+
+fn main() -> Result<(), String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.len() < 6 {
+        return Err("usage: record_region <left> <top> <width> <height> <seconds> <out.mp4> [--sound] [--no-cursor] [--software]".into());
+    }
+    let number = |index: usize| args[index].parse::<i32>().map_err(|e| format!("{}: {e}", args[index]));
+    let has = |flag: &str| args.iter().any(|argument| argument == flag);
+    // The app does this through Tauri. Without it, coordinates on a scaled monitor are off.
+    unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }.map_err(|e| e.to_string())?;
+
+    let asked = Instant::now();
+    let recording = recording::Recording::start(recording::RecordingOptions {
+        region: capture::DesktopRect {
+            x: number(0)?,
+            y: number(1)?,
+            width: number(2)? as u32,
+            height: number(3)? as u32,
+        },
+        output: args[5].clone().into(),
+        system_sound: has("--sound"),
+        show_cursor: !has("--no-cursor"),
+        allow_hardware_encoder: !has("--software"),
+    })?;
+    // Unix time of the video's first moment, to compare with events outside this process.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?;
+    println!("zero {:.4}", (now - recording.elapsed()).as_secs_f64());
+    println!("started in {:?}", asked.elapsed());
+
+    let length = Duration::from_secs(number(4)? as u64);
+    while recording.elapsed() < length && !recording.has_ended() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let ran = recording.elapsed();
+    let stopping = Instant::now();
+    let report = recording.stop()?;
+    println!("stopped in {:?}", stopping.elapsed());
+    println!("{report:#?}");
+    println!("CPU {:.0}% of one core", cpu_seconds().map_err(|e| e.to_string())? * 100.0 / ran.as_secs_f64());
+    Ok(())
+}
+
+fn cpu_seconds() -> windows::core::Result<f64> {
+    let (mut created, mut ended, mut kernel, mut user) = Default::default();
+    unsafe { GetProcessTimes(GetCurrentProcess(), &mut created, &mut ended, &mut kernel, &mut user)? };
+    let seconds = |time: FILETIME| ((time.dwHighDateTime as u64) << 32 | time.dwLowDateTime as u64) as f64 / 1e7;
+    Ok(seconds(kernel) + seconds(user))
+}

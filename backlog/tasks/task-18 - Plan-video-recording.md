@@ -1,10 +1,11 @@
 ---
 id: TASK-18
 title: Plan video recording
-status: In Progress
-assignee: []
+status: Done
+assignee:
+  - '@claude'
 created_date: '2026-12-05T07:48:44Z'
-updated_date: '2026-12-15T00:00:53Z'
+updated_date: '2026-12-23T23:12:45Z'
 labels:
   - video
 milestone: m-5
@@ -22,7 +23,7 @@ Recording screen regions to video was explicitly deferred until image capture, t
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Requirements are agreed with the owner: region selection, audio, formats, and trimming
+- [x] #1 Requirements are agreed with the owner: region selection, audio, formats, and trimming
 - [x] #2 A Backlog decision records the recording and encoding approach
 - [x] #3 Follow-up implementation tasks are created
 <!-- AC:END -->
@@ -49,4 +50,12 @@ Proposed requirements (owner to confirm, AC #1):
 - Storage: recordings in the library next to screenshots, one folder each.
 Open questions for the owner: the defaults above; whether the hotkey should stop a recording; whether 30 fps is enough (60 doubles CPU and size); whether window recording must follow a moving window; DRAFT-1 and DRAFT-2.
 Prototype results: prototypes/video-recording/README.md. Order: 18.1, then 18.2, then 18.3 (also waits for TASK-20) and 18.4 in parallel, then 18.5.
+
+2026-12-24, owner agreed: countdown 3 s, pointer shown, system sound off by default, no pause; the capture hotkey also stops a recording; 30 fps; a window recording keeps the window's starting position. Microphone (DRAFT-1) and GIF (DRAFT-2) wait for later.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Requirements agreed with the owner on 2026-12-24, approach accepted in decision-2, work split into TASK-18.1 to 18.5. Microphone and GIF stay drafts.
+<!-- SECTION:FINAL_SUMMARY:END -->

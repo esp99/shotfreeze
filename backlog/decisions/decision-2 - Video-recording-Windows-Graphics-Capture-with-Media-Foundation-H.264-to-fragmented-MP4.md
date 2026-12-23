@@ -1,11 +1,11 @@
 ---
-updated_date: '2026-12-15T00:19:37Z'
+updated_date: '2026-12-23T23:12:43Z'
 id: decision-2
 title: >-
   Video recording: Windows Graphics Capture with Media Foundation H.264 to
   fragmented MP4
 date: '2026-12-14T23:57:55Z'
-status: proposed
+status: accepted
 ---
 ## Context
 

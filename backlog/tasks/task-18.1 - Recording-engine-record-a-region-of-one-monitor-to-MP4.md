@@ -1,10 +1,11 @@
 ---
 id: TASK-18.1
 title: 'Recording engine: record a region of one monitor to MP4'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-12-14T23:58:20Z'
-updated_date: '2026-12-15T00:19:38Z'
+updated_date: '2026-12-23T23:07:10Z'
 labels:
   - video
 milestone: m-5
@@ -29,15 +30,34 @@ First building block of video recording (TASK-18, decision-2). A Rust module rec
 <!-- AC:BEGIN -->
 - [ ] #1 A recording of a region, a whole monitor, and a region on the 150% monitor plays back in WebView2 at the right size, with the right content and duration
 - [ ] #2 Video is H.264 at a constant 30 fps (frames repeat while the screen is still) in an .mp4 file; with sound on, AAC system sound stays in step with the picture, including stretches of silence
-- [ ] #3 The file is written as fragmented MP4: after the process is killed mid-recording, the part before the last fragment still plays
+- [x] #3 The file is written as fragmented MP4: after the process is killed mid-recording, the part before the last fragment still plays
 - [ ] #4 The mouse pointer is in the video by default and can be turned off; no yellow capture border shows on screen
-- [ ] #5 The hardware encoder is used when available, with the software encoder as fallback; dropped or late frames are counted and reported to the caller
+- [x] #5 The hardware encoder is used when available, with the software encoder as fallback; dropped or late frames are counted and reported to the caller
 - [ ] #6 Starting fails with a clear error when the region crosses monitors, has no area, or the encoder or audio device cannot start; stop always finishes the file
-- [ ] #7 Timing and audio padding logic have unit tests; cargo test passes
+- [x] #7 Timing and audio padding logic have unit tests; cargo test passes
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. New module src-tauri/src/recording.rs: Recording::start(options) checks the region, runs capture and encoding on its own thread and returns once the first frame is written; stop() finishes the file and returns a report (size, duration, late and dropped frames, encoder, sound problems).
+2. Pure timing logic with unit tests: a frame clock (constant 30 fps, catches up after a short stall, skips frames when the encoder cannot keep up) and sound placement by the packets' own timestamps (silence in gaps, overlap trimmed).
+3. Hardware encoder first, software if it fails to start; ask the writer which one it uses. Try a shorter fragment and keyframe distance, so that a crash in the first seconds loses less.
+4. Example record_region.rs to run the engine without UI; check the files in headless Edge (same engine as WebView2) and against a GDI grab. These checks do not touch the mouse, keyboard or windows.
+5. Left for a slot agreed with the owner: moving pointer, visible test page with flash and beep, and DISPLAY1 at 150%.
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
 2026-12-15: both monitors were at 100% scaling when the prototype ran; set one monitor to 150% before checking AC #1.
+
+2026-12-24: engine in src-tauri/src/recording/, run by examples/record_region.rs. Checked passively at 100% scaling:
+- Region, both full monitors and a software-encoded region play in headless Edge at the right size and length; picture matches a GDI grab (flat colours within about 3 levels).
+- Constant 30 fps, High profile, keyframe every 2 s. 1080p30: hardware about 20% of one core, software 77%, no late or dropped frames (mostly still screen).
+- Quiet tones after silences of 1 to 5 s land 28 to 40 ms after they were requested. When the sound device was asleep, Windows itself drops the start of the first tone.
+- Killed after about 3, 6 and 12 s: the file plays, less than 1 s lost (the prototype lost the first 8 s).
+- Pointer on and off differ only at the pointer; a GDI grab shows no border, but GDI may not see it.
+Decisions: smallest area 48x48 (the encoder refuses 32); an odd size loses one pixel; sound continues as silence if the device fails; recording ends and is saved if the monitor changes.
+Open: AC 1 at 150%; AC 2 with moving content; AC 4 pointer moving and border by eye; AC 6 without a sound device.
 <!-- SECTION:NOTES:END -->
