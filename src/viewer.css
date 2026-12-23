@@ -1,11 +1,141 @@
-html,
+:root {
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 13px;
+  color: #1c2024;
+  background: #e8eaee;
+}
+
+* {
+  box-sizing: border-box;
+}
+
 body {
-  height: 100%;
   margin: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  user-select: none;
+}
+
+#stage {
+  flex: 1;
+  min-height: 0;
   background: #15181c;
 }
 
 #video {
+  display: block;
   width: 100%;
   height: 100%;
+  /* Shown whole, and never blown up beyond its own size. */
+  object-fit: scale-down;
+}
+
+#timeline {
+  padding: 12px 18px 6px;
+  cursor: pointer;
+  touch-action: none;
+}
+
+#timeline:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
+}
+
+/* The whole recording; the part that is cut away stays grey. */
+#track {
+  position: relative;
+  height: 22px;
+  border-radius: 4px;
+  background: #c5cad2;
+}
+
+#kept {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: #9dbcf5;
+}
+
+#playhead {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  background: #1c2024;
+  pointer-events: none;
+}
+
+.handle {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 10px;
+  border-radius: 3px;
+  background: #2563eb;
+  cursor: ew-resize;
+}
+
+/* The handles sit outside the kept part, so its edges are where the cut is. */
+#start-handle {
+  margin-left: -10px;
+}
+
+footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 18px 12px;
+}
+
+#play {
+  min-width: 64px;
+}
+
+#time {
+  min-width: 215px;
+  font-variant-numeric: tabular-nums;
+}
+
+#message {
+  flex: 1;
+  min-width: 80px;
+  color: #59636e;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+#message.error {
+  color: #b42318;
+}
+
+button {
+  padding: 5px 12px;
+  border: 1px solid #c4cad1;
+  border-radius: 4px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+button:hover:enabled {
+  background: #eef1f4;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+button.primary {
+  border-color: #2563eb;
+  background: #2563eb;
+  color: #fff;
+}
+
+button.primary:hover:enabled {
+  background: #1d4fd7;
 }

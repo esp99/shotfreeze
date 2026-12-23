@@ -9,8 +9,7 @@ mod hotkey;
 mod library;
 mod overlay;
 mod protocol;
-// Not used by the app until TASK-18.3 adds the way to start a recording.
-#[allow(dead_code)]
+mod record_session;
 mod recording;
 mod scroll_capture;
 mod scroll_stitch;
@@ -49,6 +48,9 @@ pub fn show_main_window(app: &AppHandle) {
 /// It always captures at once: a delayed capture counting down from the capture options
 /// panel is cancelled, and the panel closes.
 pub fn start_capture(app: &AppHandle) {
+    if record_session::refuse_while_recording(app) {
+        return;
+    }
     capture_options::cancel_countdown(app);
     capture_options::close_panel(app);
     overlay::start_capture(app, overlay::OverlayStart::Any);
@@ -238,8 +240,9 @@ fn main() {
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
-                    // Only one hotkey is registered, so any press means "capture".
-                    if event.state() == ShortcutState::Pressed {
+                    // Only one hotkey is registered, so any press means "capture", or
+                    // "stop" while a video is being recorded.
+                    if event.state() == ShortcutState::Pressed && !record_session::stop_with_hotkey(app) {
                         start_capture(app);
                     }
                 })
@@ -271,6 +274,8 @@ fn main() {
             });
             app.manage(overlay::OverlayState::default());
             app.manage(scroll_capture::ScrollCaptureState::default());
+            app.manage(record_session::RecordState::default());
+            app.manage(viewer::ExportState::default());
             app.manage(editor::QuitState::default());
             app.manage(capture_options::CountdownState::default());
 
@@ -287,6 +292,7 @@ fn main() {
                 if editor::is_editor(window.label()) {
                     editor::editor_finished_quitting(window.app_handle(), window.label());
                 }
+                viewer::window_closed(window.app_handle(), window.label());
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" {
@@ -295,6 +301,9 @@ fn main() {
                 } else if overlay::is_overlay(window.label()) {
                     api.prevent_close();
                     overlay::cancel(window.app_handle());
+                } else if window.label() == record_session::CONTROL_LABEL {
+                    api.prevent_close();
+                    record_session::control_close_requested(window.app_handle());
                 }
             }
         })
@@ -321,6 +330,14 @@ fn main() {
             overlay::overlay_confirm_window,
             overlay::overlay_cancel,
             overlay::overlay_scroll_capture,
+            overlay::overlay_record,
+            viewer::load_trim,
+            viewer::save_trim,
+            viewer::export_recording,
+            viewer::cancel_export,
+            record_session::record_status,
+            record_session::record_request,
+            record_session::set_record_sound,
             scroll_capture::scroll_capture_status,
             scroll_capture::scroll_capture_request,
             load_edits,

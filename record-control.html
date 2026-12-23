@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Snapshot Manager recording</title>
+    <link rel="stylesheet" href="/src/scroll-control.css" />
+    <link rel="stylesheet" href="/src/record-control.css" />
+  </head>
+  <body>
+    <div id="bar" data-tauri-drag-region>
+      <span id="dot" data-tauri-drag-region hidden></span>
+      <span id="message" data-tauri-drag-region>Getting ready to record…</span>
+      <span id="buttons"></span>
+    </div>
+    <script type="module" src="/src/record-control.ts"></script>
+  </body>
+</html>

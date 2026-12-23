@@ -10,12 +10,15 @@
 //! 4. `encoder.rs` turns both into H.264 and AAC and writes the file in pieces, so that a
 //!    crash only loses the last seconds.
 //!
+//! `trim.rs` exports a part of a finished recording with the same encoder.
+//!
 //! `examples/record_region.rs` runs the engine from the command line.
 
 mod encoder;
 mod screen;
 mod sound;
 mod timing;
+mod trim;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,12 +32,17 @@ use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::Media::MediaFoundation::{MFShutdown, MFStartup, MFSTARTUP_FULL, MF_VERSION};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+use windows::Win32::System::Power::{
+    SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
+};
 
 use crate::capture::DesktopRect;
-use encoder::Encoder;
+use encoder::{Container, Encoder, PictureFormat};
 use screen::ScreenSource;
 use sound::{SystemSound, BYTES_PER_MOMENT};
-use timing::{sound_position, FrameClock, SoundTrack, FRAMES_PER_SECOND, TICKS_PER_SECOND};
+pub use timing::FRAMES_PER_SECOND;
+pub use trim::{export_range, FrameRange};
+use timing::{sound_position, FrameClock, SoundTrack, TICKS_PER_SECOND};
 
 /// How long to wait for the first picture of the screen.
 const FIRST_PICTURE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -51,13 +59,14 @@ pub struct RecordingOptions {
     pub show_cursor: bool,
     /// Off only for testing the fallback.
     pub allow_hardware_encoder: bool,
+    /// Do not start before this moment. Opening the encoder takes about a second, so a
+    /// caller with a countdown starts early and gives the moment the countdown ends.
+    pub start_at: Option<Instant>,
 }
 
 /// What became of a recording.
 #[derive(Debug, Clone)]
 pub struct RecordingReport {
-    pub width: u32,
-    pub height: u32,
     pub duration: Duration,
     pub hardware_encoder: bool,
     /// Frames written more than one frame after their time.
@@ -92,6 +101,7 @@ impl Recording {
             .spawn(move || {
                 // Declared first, so it shuts Windows' media functions down last.
                 let _media = MediaLibraries::start()?;
+                keep_awake();
                 let mut session = Session::open(&options)?;
                 // The other side only hangs up if `start` itself is gone.
                 let _ = ready.send((session.started, session.first_picture.take()));
@@ -100,7 +110,10 @@ impl Recording {
             .map_err(|error| format!("Could not start the recording thread: {error}"))?;
         match when_ready.recv() {
             Ok((started, first_picture)) => {
-                Ok(Self { started, first_picture: first_picture.unwrap_or_default(), stop, thread: Some(thread) })
+                // Done here, because the recording thread must not miss a frame.
+                let mut first_picture: RgbaImage = first_picture.unwrap_or_default();
+                screen::swap_red_and_blue(&mut first_picture);
+                Ok(Self { started, first_picture, stop, thread: Some(thread) })
             }
             // The thread ended without a sign, so it holds the reason.
             Err(_) => match join(thread) {
@@ -185,8 +198,6 @@ impl Session {
         let mut clock = FrameClock::default();
         clock.take(Duration::ZERO); // Frame 0 was written above.
         let report = RecordingReport {
-            width: region.width,
-            height: region.height,
             duration: Duration::ZERO,
             hardware_encoder: encoder.uses_hardware(),
             late_frames: 0,
@@ -283,6 +294,11 @@ impl Session {
     }
 }
 
+/// The size of the video for `region`, or why it cannot be recorded.
+pub fn recorded_size(region: DesktopRect) -> Result<(u32, u32), String> {
+    find_area(region).map(|(area, _, _)| (area.width, area.height))
+}
+
 /// Checks the region. Returns it with even sides, and the monitor that shows all of it.
 fn find_area(region: DesktopRect) -> Result<(DesktopRect, HMONITOR, DesktopRect), String> {
     let even = DesktopRect { width: region.width & !1, height: region.height & !1, ..region };
@@ -314,7 +330,11 @@ fn start_encoder(
         let failed = explain("Could not start the video encoder");
         let size = (region.width, region.height);
         let encoder =
-            Encoder::create(device, &options.output, size, options.system_sound, hardware).map_err(&failed)?;
+            Encoder::create(device, &options.output, size, PictureFormat::Screen, Container::Fragmented, options.system_sound, hardware)
+                .map_err(&failed)?;
+        if let Some(start_at) = options.start_at {
+            std::thread::sleep(start_at.saturating_duration_since(Instant::now()));
+        }
         let (screen, picture) = start_screen()?;
         // An encoder can also refuse at the first frame, so that is part of the attempt.
         encoder.write_frame(&picture, 0).map_err(&failed)?;
@@ -351,6 +371,12 @@ fn remove_failed_file(path: &Path) {
             eprintln!("Could not remove {}: {error}", path.display());
         }
     }
+}
+
+/// Keeps the computer and its screens from going to sleep until this thread ends.
+fn keep_awake() {
+    // SAFETY: only sets a flag that belongs to this thread.
+    unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED) };
 }
 
 /// Makes a Windows error readable: `map_err(explain("Could not ..."))`.

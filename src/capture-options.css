@@ -44,6 +44,18 @@ legend {
   font-size: 12px;
 }
 
+#sound {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+}
+
+/* The switch only matters for a video; it keeps its place so nothing jumps. */
+#sound.unused {
+  visibility: hidden;
+}
+
 #delay-options {
   display: flex;
   gap: 18px;

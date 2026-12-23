@@ -71,9 +71,9 @@ interface OverlayFrame {
   /**
    * `any` (the hotkey): drag a region or click a window. From the capture options panel,
    * `window` picks windows only (a drag does not draw), and `scrolling` starts in
-   * scrolling capture mode.
+   * scrolling capture mode. `recording` chooses what to record as a video.
    */
-  start: 'any' | 'window' | 'scrolling';
+  start: 'any' | 'window' | 'scrolling' | 'recording';
 }
 
 /** The window (or control inside it) that a click would capture. */
@@ -319,6 +319,10 @@ function confirmSelection() {
     startScrollingCapture(area);
     return;
   }
+  if (frame.start === 'recording') {
+    startRecording(area);
+    return;
+  }
   invoke('overlay_confirm', { sessionId: frame.sessionId, area });
   resetAfterCapture();
 }
@@ -326,6 +330,11 @@ function confirmSelection() {
 /** Captures the whole monitor under the pointer (`'monitor'`) or every monitor as one image. */
 function captureFullScreen(which: 'monitor' | 'all') {
   if (!frame) return;
+  if (frame.start === 'recording') {
+    // A video shows one monitor.
+    if (which === 'monitor') startRecording(null);
+    return;
+  }
   invoke(which === 'monitor' ? 'overlay_confirm_monitor' : 'overlay_confirm_all', { sessionId: frame.sessionId });
   resetAfterCapture();
 }
@@ -334,6 +343,10 @@ function captureHoveredWindow(target: HoverTarget) {
   if (!frame) return;
   if (scrollMode) {
     startScrollingCapture(target.bounds);
+    return;
+  }
+  if (frame.start === 'recording') {
+    startRecording(target.bounds, target.window);
     return;
   }
   invoke('overlay_confirm_window', { sessionId: frame.sessionId, window: target.window, control: target.control });
@@ -347,8 +360,16 @@ function startScrollingCapture(area: DesktopRect) {
   resetAfterCapture();
 }
 
+/** Hands `area`, or the monitor under the pointer without one, to the video recording. */
+function startRecording(area: DesktopRect | null, picked: number | null = null) {
+  if (!frame) return;
+  invoke('overlay_record', { sessionId: frame.sessionId, area, picked });
+  resetAfterCapture();
+}
+
 /** S: start scrolling capture of the adjustable selection, or switch scroll mode on or off. */
 function scrollKey() {
+  if (frame?.start === 'recording') return;
   if (mode.kind === 'adjusting' && selection) {
     scrollMode = true;
     confirmSelection();
@@ -357,9 +378,14 @@ function scrollKey() {
   }
 }
 
-/** Where a selection may reach: every monitor, or in scrolling mode only this one. */
+/** Scrolling captures and videos come from one monitor. */
+function oneMonitorOnly(): boolean {
+  return scrollMode || frame?.start === 'recording';
+}
+
+/** Where a selection may reach: every monitor, or only this one. */
 function selectionBounds(): DesktopRect {
-  return scrollMode ? monitorRect() : frame!.desktop;
+  return oneMonitorOnly() ? monitorRect() : frame!.desktop;
 }
 
 function setScrollMode(on: boolean) {
@@ -641,7 +667,7 @@ screenCanvas.addEventListener('pointermove', (event) => {
         hover = null; // a drag means a region, not the window under the pointer
         emit('overlay-hover', { from: windowLabel, target: null });
       }
-      if (mode.moved) selection = selectionBetween(mode.anchor, scrollMode ? clampToRect(at, monitorRect()) : at);
+      if (mode.moved) selection = selectionBetween(mode.anchor, oneMonitorOnly() ? clampToRect(at, monitorRect()) : at);
       break;
     }
     case 'moving':

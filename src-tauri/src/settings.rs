@@ -53,8 +53,8 @@ impl Default for Settings {
 }
 
 /// What the capture options panel starts. Stored as `"region"`, `"window"`, `"monitor"`,
-/// `"allMonitors"`, or `"scrolling"`. A new type (such as video) is one more variant here,
-/// one more entry in `CAPTURE_TYPES` in `src/capture-options.ts`, and one more branch in
+/// `"allMonitors"`, `"scrolling"`, or `"video"`. A new type is one more variant here,
+/// one more entry in `CAPTURE_TYPES` in `src/capture-types.ts`, and one more branch in
 /// `capture_options::begin_capture`.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -70,6 +70,8 @@ pub enum CaptureType {
     AllMonitors,
     /// The overlay in scrolling capture mode, as after pressing S.
     Scrolling,
+    /// The overlay chooses what to record as a video (`record_session.rs`).
+    Video,
 }
 
 /// Options chosen in the capture options panel.
@@ -80,6 +82,8 @@ pub struct CaptureOptions {
     pub capture_type: CaptureType,
     /// Seconds to wait before the screen freezes; 0 captures at once.
     pub delay_seconds: u32,
+    /// Whether a video records the system sound. The recording bar changes it too.
+    pub record_sound: bool,
 }
 
 /// The longest delay accepted, in seconds. The panel offers shorter ones.
@@ -366,12 +370,12 @@ mod tests {
     #[test]
     fn capture_options_default_for_old_files_and_survive_saving() {
         let old: Settings = serde_json::from_str(r#"{ "captureHotkey": "Ctrl+Shift+S" }"#).unwrap();
-        assert_eq!(old.capture_options, CaptureOptions { capture_type: CaptureType::Region, delay_seconds: 0 });
+        assert_eq!(old.capture_options, CaptureOptions::default());
 
         let dir = temp_config_dir("capture-options");
         let file = SettingsFile::new(&dir);
         let mut settings = file.load();
-        settings.capture_options = CaptureOptions { capture_type: CaptureType::AllMonitors, delay_seconds: 5 };
+        settings.capture_options = CaptureOptions { capture_type: CaptureType::AllMonitors, delay_seconds: 5, record_sound: true };
         file.save(&settings).unwrap();
         let text = fs::read_to_string(dir.join("settings.json")).unwrap();
         assert!(text.contains(r#""captureType": "allMonitors""#) && text.contains(r#""delaySeconds": 5"#), "{text}");
@@ -382,18 +386,18 @@ mod tests {
     #[test]
     fn unknown_capture_type_keeps_the_delay_and_other_settings() {
         let settings: Settings = serde_json::from_str(
-            r#"{ "captureHotkey": "Ctrl+Shift+S", "captureOptions": { "captureType": "video", "delaySeconds": 3 } }"#,
+            r#"{ "captureHotkey": "Ctrl+Shift+S", "captureOptions": { "captureType": "hologram", "delaySeconds": 3 } }"#,
         )
         .unwrap();
         assert_eq!(settings.capture_hotkey, "Ctrl+Shift+S");
-        assert_eq!(settings.capture_options, CaptureOptions { capture_type: CaptureType::Region, delay_seconds: 3 });
+        assert_eq!(settings.capture_options, CaptureOptions { delay_seconds: 3, ..CaptureOptions::default() });
         let broken: Settings = serde_json::from_str(r#"{ "captureOptions": "soon" }"#).unwrap();
         assert_eq!(broken.capture_options, CaptureOptions::default());
     }
 
     #[test]
     fn capture_delays_are_limited() {
-        let options = |delay_seconds| CaptureOptions { capture_type: CaptureType::Window, delay_seconds };
+        let options = |delay_seconds| CaptureOptions { capture_type: CaptureType::Window, delay_seconds, record_sound: false };
         assert!(options(10).validated().is_ok());
         assert!(options(MAX_CAPTURE_DELAY + 1).validated().is_err());
     }

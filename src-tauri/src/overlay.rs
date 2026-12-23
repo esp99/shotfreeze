@@ -60,6 +60,8 @@ pub enum OverlayStart {
     Window,
     /// Scrolling capture mode is on, as after pressing S.
     Scrolling,
+    /// Choose what to record as a video, on one monitor.
+    Recording,
 }
 
 /// Which full-screen capture `capture_full_screen` takes.
@@ -543,6 +545,46 @@ pub fn overlay_scroll_capture(app: AppHandle, session_id: u64, area: DesktopRect
             report_failure(&app, "The scrolling capture area is not on a monitor.".to_string());
         }
     }
+}
+
+/// Starts recording a video of `area` (desktop pixels), or without an area of the whole
+/// monitor under the pointer. `window` is the index of the window the area belongs to, if
+/// one was clicked. The area is cut to the monitor that holds most of it, and stays where
+/// it is when the window moves. As for a scrolling capture, the capture lock stays taken
+/// until the recording ends (see `record_session.rs`).
+#[tauri::command]
+pub fn overlay_record(window: WebviewWindow, session_id: u64, area: Option<DesktopRect>, picked: Option<usize>) {
+    let app = window.app_handle().clone();
+    let cursor = app.cursor_position().ok();
+    let Some(session) = take_session(&app, session_id) else { return };
+    hide_overlays_and_drop_session(&app);
+    let monitor = match &area {
+        Some(area) => capture::monitor_with_most_of(&session.monitors, area),
+        None => cursor
+            .and_then(|c| capture::monitor_with_most_of(&session.monitors, &pixel_at(c)))
+            .or_else(|| session.monitors.get(overlay_index(window.label())?)),
+    };
+    let target = monitor.and_then(|monitor| {
+        let region = area.unwrap_or(monitor.bounds()).intersection(&monitor.bounds())?;
+        let source = match (area, picked.and_then(|index| session.windows.get(index))) {
+            (None, _) => CaptureSource::Monitor { name: monitor.name.clone() },
+            (_, Some(picked)) => CaptureSource::Window { title: picked.title.clone() },
+            _ => region_source(std::slice::from_ref(monitor), region),
+        };
+        let (monitor_bounds, monitor_scale) = (monitor.bounds(), monitor.scale_factor);
+        Some(crate::record_session::RecordTarget { monitor_bounds, monitor_scale, region, source })
+    });
+    match target {
+        Some(target) => crate::record_session::start(&app, target),
+        None => {
+            release_capture_lock(&app);
+            report_failure(&app, "The area to record is not on a monitor.".to_string());
+        }
+    }
+}
+
+fn pixel_at(position: PhysicalPosition<f64>) -> DesktopRect {
+    DesktopRect { x: position.x as i32, y: position.y as i32, width: 1, height: 1 }
 }
 
 #[tauri::command]

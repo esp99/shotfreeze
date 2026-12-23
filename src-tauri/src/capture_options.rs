@@ -11,7 +11,7 @@
 //!    bottom-left corner of that monitor. It never takes keyboard focus, so a menu or
 //!    tooltip the user opens meanwhile stays open, and it is excluded from screen capture.
 //!    When the countdown ends, the window closes and the capture type starts
-//!    (`begin_capture`): the overlay for region, window, and scrolling capture, or a
+//!    (`begin_capture`): the overlay for region, window, scrolling capture, and video, or a
 //!    direct grab for full screen and all monitors.
 //! 4. Cancel in the countdown window, opening the panel again, or any other capture (the
 //!    hotkey, **New capture**) ends the countdown. The hotkey then captures at once.
@@ -30,7 +30,7 @@ use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Webview
 pub const PANEL_LABEL: &str = "capture-options";
 pub const COUNTDOWN_LABEL: &str = "capture-countdown";
 /// Size of the panel and the countdown window in logical pixels (scaled with the monitor).
-const PANEL_SIZE: (f64, f64) = (380.0, 410.0);
+const PANEL_SIZE: (f64, f64) = (380.0, 490.0);
 const COUNTDOWN_SIZE: (f64, f64) = (280.0, 64.0);
 /// Gap between the countdown window and the edges of the work area, in logical pixels.
 const COUNTDOWN_MARGIN: f64 = 16.0;
@@ -57,6 +57,9 @@ pub struct CountdownStatus {
 /// Opens the panel on the monitor under the pointer, or brings it forward if it is open.
 /// Opening it ends a running countdown: the user is choosing again.
 pub fn open_panel(app: &AppHandle) {
+    if crate::record_session::refuse_while_recording(app) {
+        return;
+    }
     cancel_countdown(app);
     if let Some(panel) = app.get_webview_window(PANEL_LABEL) {
         let _ = panel.unminimize();
@@ -191,6 +194,7 @@ fn begin_capture(app: &AppHandle, capture_type: CaptureType) {
         CaptureType::Scrolling => overlay::start_capture(app, OverlayStart::Scrolling),
         CaptureType::Monitor => overlay::capture_full_screen(app, FullScreen::MonitorUnderPointer),
         CaptureType::AllMonitors => overlay::capture_full_screen(app, FullScreen::AllMonitors),
+        CaptureType::Video => overlay::start_capture(app, OverlayStart::Recording),
     }
 }
 
@@ -269,7 +273,7 @@ fn scaled(size: (f64, f64), scale: f64) -> (u32, u32) {
 /// Shows a window on top without activating it. Tauri's `show` activates the window,
 /// which would close the menu or tooltip the delay is meant for.
 #[cfg(windows)]
-fn show_without_focus(window: &WebviewWindow) {
+pub fn show_without_focus(window: &WebviewWindow) {
     use windows::Win32::UI::WindowsAndMessaging::{
         SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
     };
@@ -290,7 +294,7 @@ fn show_without_focus(window: &WebviewWindow) {
 }
 
 #[cfg(not(windows))]
-fn show_without_focus(window: &WebviewWindow) {
+pub fn show_without_focus(window: &WebviewWindow) {
     let _ = window.show();
 }
 

@@ -1,9 +1,9 @@
 // The capture types the capture options panel offers, in the order shown. Each `type`
-// matches a `CaptureType` in `settings.rs`. A new type (video recording, for example) is
+// matches a `CaptureType` in `settings.rs`. A new type is
 // one more entry here, one more variant there, and one more branch in
 // `capture_options::begin_capture`.
 
-export type CaptureType = 'region' | 'window' | 'monitor' | 'allMonitors' | 'scrolling';
+export type CaptureType = 'region' | 'window' | 'monitor' | 'allMonitors' | 'scrolling' | 'video';
 
 export interface CaptureTypeInfo {
   type: CaptureType;
@@ -17,6 +17,7 @@ export const CAPTURE_TYPES: CaptureTypeInfo[] = [
   { type: 'monitor', label: 'Full screen', description: 'The whole monitor under the pointer' },
   { type: 'allMonitors', label: 'All monitors', description: 'Every monitor as one image' },
   { type: 'scrolling', label: 'Scrolling', description: 'Click or drag over content taller than the screen' },
+  { type: 'video', label: 'Video', description: 'Record an area, a window, or a whole monitor' },
 ];
 
 /** Delays offered, in seconds. 0 captures at once. */
@@ -26,6 +27,8 @@ export const DELAYS = [0, 3, 5, 10];
 export interface CaptureOptions {
   captureType: CaptureType;
   delaySeconds: number;
+  /** Whether a video records the system sound. */
+  recordSound: boolean;
 }
 
 export function captureTypeLabel(type: CaptureType): string {

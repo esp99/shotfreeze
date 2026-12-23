@@ -14,6 +14,25 @@ use super::timing::{frame_ticks, sound_ticks, FRAMES_PER_SECOND, SOUND_RATE};
 /// lands, at complete pictures.
 const FRAMES_PER_KEYFRAME: u32 = 2 * FRAMES_PER_SECOND;
 
+/// The form in which pictures reach the encoder.
+#[derive(Clone, Copy)]
+pub enum PictureFormat {
+    /// As the screen capture delivers them: blue, green, red.
+    Screen,
+    /// As a video decoder delivers them: brightness and colour apart (NV12).
+    Decoded,
+}
+
+#[derive(Clone, Copy)]
+pub enum Container {
+    /// Written in pieces that each carry their own index, so a crash leaves a file that
+    /// plays. For recording.
+    Fragmented,
+    /// A normal MP4, which more programs can open. Its index comes at the very end, so
+    /// it is worthless until it is finished. For exports.
+    Plain,
+}
+
 pub struct Encoder {
     writer: IMFSinkWriter,
     video: u32,
@@ -29,26 +48,24 @@ impl Encoder {
         device: &ID3D11Device,
         path: &Path,
         (width, height): (u32, u32),
+        format: PictureFormat,
+        container: Container,
         with_sound: bool,
         hardware: bool,
     ) -> Result<Self> {
         // SAFETY: plain COM calls on objects this function owns.
         unsafe {
-            // Shares our GPU device with the encoder, so pictures never visit main memory.
-            let (mut token, mut manager) = (0, None);
-            MFCreateDXGIDeviceManager(&mut token, &mut manager)?;
-            let manager = manager.expect("set when the call succeeds");
-            manager.ResetDevice(device, token)?;
-
             let options = new_attributes()?;
-            options.SetUnknown(&MF_SINK_WRITER_D3D_MANAGER, &manager)?;
+            options.SetUnknown(&MF_SINK_WRITER_D3D_MANAGER, &share_device(device)?)?;
             options.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, hardware as u32)?;
-            // A normal MP4 gets its index at the very end and is worthless after a crash.
-            // A fragmented one is written in pieces that each carry their own index.
-            options.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_FMPEG4)?;
+            let container = match container {
+                Container::Fragmented => MFTranscodeContainerType_FMPEG4,
+                Container::Plain => MFTranscodeContainerType_MPEG4,
+            };
+            options.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &container)?;
             let writer = MFCreateSinkWriterFromURL(&HSTRING::from(path), None, &options)?;
 
-            let video = add_video(&writer, width, height)?;
+            let video = add_video(&writer, width, height, format)?;
             let sound = if with_sound { Some(add_sound(&writer)?) } else { None };
             writer.BeginWriting()?;
             Ok(Self { writer, video, sound, width, height })
@@ -62,6 +79,17 @@ impl Encoder {
             buffer.SetCurrentLength(self.width * self.height * 4)?;
             let (start, end) = (frame_ticks(index), frame_ticks(index + 1));
             self.write(self.video, &buffer, start, end)
+        }
+    }
+
+    /// Writes a picture that came from a decoder, as frame `index`.
+    pub fn write_decoded_frame(&self, picture: &IMFSample, index: u64) -> Result<()> {
+        let (start, end) = (frame_ticks(index), frame_ticks(index + 1));
+        // SAFETY: plain COM calls; the picture is only given a new time.
+        unsafe {
+            picture.SetSampleTime(start)?;
+            picture.SetSampleDuration(end - start)?;
+            self.writer.WriteSample(self.video, picture)
         }
     }
 
@@ -121,6 +149,18 @@ impl Encoder {
     }
 }
 
+/// Lets a reader or writer use our graphics device, so pictures never visit main memory.
+pub fn share_device(device: &ID3D11Device) -> Result<IMFDXGIDeviceManager> {
+    // SAFETY: the output pointers live until the call returns.
+    unsafe {
+        let (mut token, mut manager) = (0, None);
+        MFCreateDXGIDeviceManager(&mut token, &mut manager)?;
+        let manager = manager.expect("set when the call succeeds");
+        manager.ResetDevice(device, token)?;
+        Ok(manager)
+    }
+}
+
 unsafe fn new_attributes() -> Result<IMFAttributes> {
     let mut attributes = None;
     MFCreateAttributes(&mut attributes, 4)?;
@@ -132,7 +172,7 @@ fn pair(high: u32, low: u32) -> u64 {
     (high as u64) << 32 | low as u64
 }
 
-unsafe fn add_video(writer: &IMFSinkWriter, width: u32, height: u32) -> Result<u32> {
+unsafe fn add_video(writer: &IMFSinkWriter, width: u32, height: u32, format: PictureFormat) -> Result<u32> {
     // 1920x1080 gets about 8 Mbit/s: text stays sharp and an hour takes at most 3.5 GB.
     let bits_per_second = (width as u64 * height as u64 * FRAMES_PER_SECOND as u64 / 8).clamp(1_000_000, 20_000_000);
     let encoded = MFCreateMediaType()?;
@@ -142,7 +182,11 @@ unsafe fn add_video(writer: &IMFSinkWriter, width: u32, height: u32) -> Result<u
     encoded.SetUINT32(&MF_MT_AVG_BITRATE, bits_per_second as u32)?;
     encoded.SetUINT32(&MF_MT_MAX_KEYFRAME_SPACING, FRAMES_PER_KEYFRAME)?;
     let raw = MFCreateMediaType()?;
-    raw.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
+    let raw_format = match format {
+        PictureFormat::Screen => MFVideoFormat_RGB32,
+        PictureFormat::Decoded => MFVideoFormat_NV12,
+    };
+    raw.SetGUID(&MF_MT_SUBTYPE, &raw_format)?;
     for media_type in [&encoded, &raw] {
         media_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
         media_type.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;

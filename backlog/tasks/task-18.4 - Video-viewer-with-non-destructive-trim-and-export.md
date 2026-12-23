@@ -1,9 +1,11 @@
 ---
 id: TASK-18.4
 title: Video viewer with non-destructive trim and export
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-12-15T00:00:18Z'
+updated_date: '2026-12-23T23:46:10Z'
 labels:
   - video
   - editor
@@ -30,3 +32,13 @@ Opening a recording should play it, and the usual fix after recording is cutting
 - [ ] #4 Copy file path and Show in folder are available from the viewer
 - [ ] #5 Pure trim and timeline logic has unit tests; docs/user-guide.md documents the viewer
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. recording/trim.rs: source reader to the existing encoder, cut at the exact frame and moment of sound, plain MP4 output, progress and stop.
+2. library.rs: trim.json next to the recording (frames from start to end, no file when nothing is cut).
+3. viewer.rs: commands for trim, export through the save dialog (never inside the library), cancel; closing the window or quitting stops an export.
+4. viewer.html, src/viewer.ts: play, timeline with two trim handles, shortcuts, Copy file path, Show in folder, Export. Pure logic in src/viewer/trim.ts with tests.
+5. Check exports frame by frame against the original, also for a recording cut short by a crash.
+<!-- SECTION:PLAN:END -->

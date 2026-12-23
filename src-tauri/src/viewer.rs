@@ -1,10 +1,32 @@
-//! Viewer windows for recordings. Like editors, each open recording has its own window,
-//! labelled `viewer-<capture id>`. The page is `viewer.html` (`src/viewer.ts`).
+//! Viewer windows for recordings: play, trim, and export.
+//!
+//! Like editors, each open recording has its own window, labelled `viewer-<capture id>`.
+//! The page is `viewer.html` (`src/viewer.ts`). Trimming only stores which frames to keep
+//! (`trim.json`); **Export** writes them to a new MP4 (`recording/trim.rs`) while the page
+//! shows the progress.
 
+use crate::export::{is_inside_folder, with_extension};
 use crate::library::CaptureMetadata;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use crate::recording::{self, FrameRange};
+use crate::AppState;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri_plugin_dialog::DialogExt;
 
 const VIEWER_LABEL_PREFIX: &str = "viewer-";
+/// How long Quit waits for running exports to stop and remove their files.
+const STOP_WAIT: Duration = Duration::from_secs(5);
+
+/// Running exports by capture ID, registered with `app.manage`. Setting the flag stops
+/// the export. `Arc` lets the export and this list share one flag.
+#[derive(Default)]
+pub struct ExportState {
+    running: Mutex<HashMap<String, Arc<AtomicBool>>>,
+}
 
 /// Opens the viewer window for a recording, or brings it forward if it is already open.
 /// Must not be called on the main thread (see `editor::open_capture`).
@@ -20,9 +42,147 @@ pub fn open_viewer_window(app: &AppHandle, recording: &CaptureMetadata) -> Resul
     WebviewWindowBuilder::new(app, &label, WebviewUrl::App(format!("viewer.html?id={}", recording.id).into()))
         .title(title)
         .inner_size(1100.0, 760.0)
-        .min_inner_size(480.0, 360.0)
+        .min_inner_size(560.0, 400.0)
         .center()
         .build()
         .map_err(|e| format!("Could not open the viewer: {e}"))?;
     Ok(())
+}
+
+pub fn is_exporting(app: &AppHandle) -> bool {
+    !app.state::<ExportState>().running.lock().unwrap().is_empty()
+}
+
+/// Stops all exports before the app quits and waits until their files are removed.
+pub fn stop_exports(app: &AppHandle) {
+    for stop in app.state::<ExportState>().running.lock().unwrap().values() {
+        stop.store(true, Ordering::Relaxed);
+    }
+    let asked = Instant::now();
+    while is_exporting(app) && asked.elapsed() < STOP_WAIT {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A closed viewer cannot show its export any more, so the export stops.
+pub fn window_closed(app: &AppHandle, label: &str) {
+    if let Some(id) = label.strip_prefix(VIEWER_LABEL_PREFIX) {
+        stop_export(app, id);
+    }
+}
+
+fn stop_export(app: &AppHandle, id: &str) {
+    if let Some(stop) = app.state::<ExportState>().running.lock().unwrap().get(id) {
+        stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// An export in the list of running ones. `Drop` runs however the export ends, also with
+/// an early `return` or `?`, and takes it off the list.
+struct RunningExport {
+    app: AppHandle,
+    id: String,
+    stop: Arc<AtomicBool>,
+}
+
+impl RunningExport {
+    fn register(app: &AppHandle, id: &str) -> Result<Self, String> {
+        let state = app.state::<ExportState>();
+        let mut running = state.running.lock().unwrap();
+        if running.contains_key(id) {
+            return Err("This recording is already being exported".into());
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        running.insert(id.to_string(), stop.clone());
+        Ok(Self { app: app.clone(), id: id.to_string(), stop })
+    }
+}
+
+impl Drop for RunningExport {
+    fn drop(&mut self) {
+        self.app.state::<ExportState>().running.lock().unwrap().remove(&self.id);
+    }
+}
+
+#[tauri::command]
+pub fn load_trim(app: AppHandle, id: String) -> Result<Option<FrameRange>, String> {
+    app.state::<AppState>().library.load_trim(&id)
+}
+
+#[tauri::command]
+pub fn save_trim(app: AppHandle, id: String, trim: Option<FrameRange>) -> Result<(), String> {
+    app.state::<AppState>().library.save_trim(&id, trim)
+}
+
+#[tauri::command]
+pub fn cancel_export(app: AppHandle, id: String) {
+    stop_export(&app, &id);
+}
+
+/// Asks where to save, then exports the frames in `range` as a new MP4. Returns the path
+/// that was written, or `None` if the user cancelled. Async, so waiting for the dialog
+/// and the encoder does not block the main thread.
+#[tauri::command]
+pub async fn export_recording(
+    app: AppHandle,
+    window: WebviewWindow,
+    id: String,
+    range: FrameRange,
+) -> Result<Option<String>, String> {
+    let library = &app.state::<AppState>().library;
+    let recording = library.get_capture(&id)?;
+    let input = library.original_path(&id)?;
+    // Registered before the dialog opens, so Cancel works from the first moment.
+    let running = RunningExport::register(&app, &id)?;
+    let chosen = app
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("Export as MP4")
+        .set_file_name(format!("Recording {}.mp4", recording.captured_at.format("%Y-%m-%d %H%M%S")))
+        .add_filter("MP4 video", &["mp4"])
+        .blocking_save_file();
+    let Some(chosen) = chosen else { return Ok(None) };
+    let output = with_extension(chosen.into_path().map_err(|e| format!("Could not use that location: {e}"))?, "mp4");
+    if is_inside_folder(&output, library.root()) {
+        return Err("Exports can't be saved inside the capture library. Pick another folder.".into());
+    }
+
+    let stop = running.stop.clone();
+    let label = window.label().to_string();
+    let progress_app = app.clone();
+    // On its own thread, because Windows' media functions are set up per thread.
+    let written = std::thread::spawn(move || {
+        export_to(&input, &output, range, |done| {
+            let _ = progress_app.emit_to(&label, "export-progress", done);
+            !stop.load(Ordering::Relaxed)
+        })
+    })
+    .join()
+    .unwrap_or_else(|_| Err("The export stopped because of an internal error".into()));
+    Ok(written?.map(|path| path.display().to_string()))
+}
+
+/// Exports to a temporary file next to `output` and renames it when it is complete, so a
+/// stopped export never leaves half a video or damages a file being replaced.
+fn export_to(
+    input: &Path,
+    output: &Path,
+    range: FrameRange,
+    progress: impl FnMut(f64) -> bool,
+) -> Result<Option<PathBuf>, String> {
+    let folder = output.parent().unwrap_or(Path::new("."));
+    let could_not_save = |e: std::io::Error| format!("Could not save {}: {e}", output.display());
+    let unfinished = tempfile::Builder::new()
+        .prefix(".snapshot-export-")
+        .suffix(".mp4")
+        .tempfile_in(folder)
+        .map_err(could_not_save)?
+        // Closes the file but still deletes it when this function ends early.
+        .into_temp_path();
+    if recording::export_range(input, &unfinished, range, progress)?.is_none() {
+        return Ok(None);
+    }
+    unfinished.persist(output).map_err(|e| could_not_save(e.error))?;
+    Ok(Some(output.to_path_buf()))
 }

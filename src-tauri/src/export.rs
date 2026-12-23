@@ -109,22 +109,26 @@ fn suggested_file_name(captured_at: Option<DateTime<Local>>) -> String {
 /// Adds `.png` when the user typed a name without it. Other extensions are replaced
 /// only if they are not `png` in any letter case, so `shot.PNG` stays as it is.
 fn with_png_extension(path: PathBuf) -> PathBuf {
-    let has_png = path
+    with_extension(path, "png")
+}
+
+pub fn with_extension(path: PathBuf, wanted: &str) -> PathBuf {
+    let has_it = path
         .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("png"));
-    if has_png {
+        .is_some_and(|extension| extension.eq_ignore_ascii_case(wanted));
+    if has_it {
         return path;
     }
     // Append rather than replace: "notes.v2" becomes "notes.v2.png", not "notes.png".
     let mut name = path.file_name().map(|name| name.to_os_string()).unwrap_or_default();
-    name.push(".png");
+    name.push(format!(".{wanted}"));
     path.with_file_name(name)
 }
 
 /// True if `path` lies inside `folder` (at any depth). Both are resolved first, so
 /// `..`, different letter case, and short 8.3 names cannot sneak past the check.
 /// The file itself may not exist yet, so its folder is resolved instead.
-fn is_inside_folder(path: &Path, folder: &Path) -> bool {
+pub fn is_inside_folder(path: &Path, folder: &Path) -> bool {
     let Ok(folder) = std::fs::canonicalize(folder) else {
         return false;
     };

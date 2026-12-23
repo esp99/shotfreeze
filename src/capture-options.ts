@@ -8,6 +8,8 @@ import { CAPTURE_TYPES, DELAYS, type CaptureOptions, type CaptureType } from './
 const form = document.querySelector<HTMLFormElement>('#options')!;
 const typeList = document.querySelector<HTMLFieldSetElement>('#types')!;
 const delayList = document.querySelector<HTMLDivElement>('#delay-options')!;
+const soundRow = document.querySelector<HTMLLabelElement>('#sound')!;
+const recordSound = document.querySelector<HTMLInputElement>('#record-sound')!;
 const errorText = document.querySelector<HTMLParagraphElement>('#error')!;
 
 function radio(name: string, value: string, label: string, description?: string): HTMLLabelElement {
@@ -46,11 +48,19 @@ function chosen(name: string): string {
 const last = await invoke<CaptureOptions>('get_capture_options');
 choose('type', last.captureType);
 choose('delay', String(last.delaySeconds));
+recordSound.checked = last.recordSound;
+const showSoundSwitch = () => soundRow.classList.toggle('unused', chosen('type') !== 'video');
+showSoundSwitch();
+typeList.addEventListener('change', showSoundSwitch);
 document.querySelector<HTMLButtonElement>('#start')!.focus();
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
-  const options: CaptureOptions = { captureType: chosen('type') as CaptureType, delaySeconds: Number(chosen('delay')) };
+  const options: CaptureOptions = {
+    captureType: chosen('type') as CaptureType,
+    delaySeconds: Number(chosen('delay')),
+    recordSound: recordSound.checked,
+  };
   try {
     await invoke('start_capture_with_options', { options });
   } catch (error) {

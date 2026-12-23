@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "record-control",
+  "description": "The recording bar can be dragged out of the way.",
+  "windows": [
+    "record-control"
+  ],
+  "permissions": [
+    "core:window:allow-start-dragging"
+  ]
+}

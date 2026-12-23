@@ -18,6 +18,7 @@
 //!     recording.mp4   the untouched recording
 //!     metadata.json   as above, with "kind": "recording", the duration, and whether it has sound
 //!     thumbnail.png   made from the first picture
+//!     trim.json       the first and last frame to play and export (only when it is trimmed)
 //! ```
 //!
 //! Its folder and metadata are written when the recording starts, still without a
@@ -33,6 +34,7 @@
 //! Keeping one folder per capture means deleting a capture is a single folder removal,
 //! and the original image cannot be overwritten by saving edits.
 
+use crate::recording::FrameRange;
 use chrono::{DateTime, Local};
 use image::RgbaImage;
 use serde::{Deserialize, Serialize};
@@ -44,6 +46,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const ORIGINAL_FILE: &str = "original.png";
 const RECORDING_FILE: &str = "recording.mp4";
+const TRIM_FILE: &str = "trim.json";
 const METADATA_FILE: &str = "metadata.json";
 const EDITS_FILE: &str = "edits.json";
 const THUMBNAIL_FILE: &str = "thumbnail.png";
@@ -217,6 +220,35 @@ impl CaptureLibrary {
         // Listed even if the duration cannot be written: the video itself is complete.
         self.forget_running_recording(id);
         self.set_recording_duration(id, duration)
+    }
+
+    /// The part of a recording to play and export, or `None` for all of it.
+    pub fn load_trim(&self, id: &str) -> Result<Option<FrameRange>, String> {
+        match fs::read_to_string(self.capture_dir(id)?.join(TRIM_FILE)) {
+            Ok(text) => serde_json::from_str(&text).map(Some).map_err(|e| format!("Trim file is damaged: {e}")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(format!("Could not read the trim: {error}")),
+        }
+    }
+
+    /// Remembers the part of a recording to play and export. The video is never touched.
+    pub fn save_trim(&self, id: &str, trim: Option<FrameRange>) -> Result<(), String> {
+        let path = self.capture_dir(id)?.join(TRIM_FILE);
+        let result = match trim {
+            Some(trim) if trim.end <= trim.start => return Err("The end must come after the start".into()),
+            Some(trim) => write_file_atomically(&path, &serde_json::to_vec(&trim).map_err(|e| e.to_string())?),
+            None => fs::remove_file(&path).or_else(|error| match error.kind() {
+                io::ErrorKind::NotFound => Ok(()),
+                _ => Err(error),
+            }),
+        };
+        result.map_err(|e| format!("Could not save the trim: {e}"))
+    }
+
+    /// Lists a recording that could not be completed. The library page then finds out how
+    /// much of it can be played, as after a crash.
+    pub fn keep_unfinished_recording(&self, id: &str) {
+        self.forget_running_recording(id);
     }
 
     /// Deletes a recording that was cancelled or did not start.
@@ -545,6 +577,22 @@ mod tests {
         library.discard_recording(&started.id).unwrap();
         assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 0);
         library.begin_recording((640, 480), monitor_source(), false).unwrap();
+    }
+
+    #[test]
+    fn a_trim_is_kept_until_it_is_reset() {
+        let temp = tempfile::tempdir().unwrap();
+        let library = CaptureLibrary::open(temp.path().to_path_buf()).unwrap();
+        let id = library.begin_recording((640, 480), monitor_source(), false).unwrap().id;
+        fs::write(library.original_path(&id).unwrap(), b"video").unwrap();
+        assert_eq!(library.load_trim(&id).unwrap(), None);
+        library.save_trim(&id, Some(FrameRange { start: 30, end: 90 })).unwrap();
+        assert_eq!(library.load_trim(&id).unwrap(), Some(FrameRange { start: 30, end: 90 }));
+        assert!(library.save_trim(&id, Some(FrameRange { start: 9, end: 9 })).is_err());
+        library.save_trim(&id, None).unwrap();
+        library.save_trim(&id, None).unwrap();
+        assert_eq!(library.load_trim(&id).unwrap(), None);
+        assert_eq!(fs::read(library.original_path(&id).unwrap()).unwrap(), b"video");
     }
 
     #[test]

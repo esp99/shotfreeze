@@ -149,7 +149,8 @@ impl ScreenSource {
         Ok(picture)
     }
 
-    /// Copies a picture from the graphics card into main memory.
+    /// Copies a picture from the graphics card into main memory. Red and blue are still
+    /// swapped, as Windows stores them; see `swap_red_and_blue`.
     pub fn read_picture(&self, picture: &ID3D11Texture2D) -> Result<RgbaImage> {
         // SAFETY: the mapped memory is only read inside its rows and before Unmap.
         unsafe {
@@ -170,14 +171,18 @@ impl ScreenSource {
             for y in 0..height as usize {
                 // Rows can be padded, so each starts `RowPitch` bytes after the last.
                 let row = (mapped.pData as *const u8).add(y * mapped.RowPitch as usize);
-                for pixel in std::slice::from_raw_parts(row, width as usize * 4).chunks_exact(4) {
-                    // Windows stores blue, green, red.
-                    pixels.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
-                }
+                pixels.extend_from_slice(std::slice::from_raw_parts(row, width as usize * 4));
             }
             self.context.Unmap(&copy, 0);
             Ok(RgbaImage::from_raw(width, height, pixels).expect("the size matches"))
         }
+    }
+}
+
+/// Turns Windows' blue, green, red, unused into red, green, blue, opaque.
+pub fn swap_red_and_blue(picture: &mut RgbaImage) {
+    for pixel in picture.pixels_mut() {
+        pixel.0 = [pixel.0[2], pixel.0[1], pixel.0[0], 255];
     }
 }
 

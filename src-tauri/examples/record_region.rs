@@ -4,6 +4,8 @@
 //! cargo run --release --example record_region -- <left> <top> <width> <height> <seconds> <out.mp4> [--sound] [--no-cursor] [--software]
 //! ```
 //!
+//! `record_region trim <recording.mp4> <out.mp4> <first frame> <end frame>` exports a part.
+//!
 //! The rectangle is in physical desktop pixels and must lie on one monitor.
 
 #[allow(dead_code)]
@@ -21,6 +23,9 @@ use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CON
 
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|argument| argument == "trim") && args.len() == 5 {
+        return trim(&args[1..]);
+    }
     if args.len() < 6 {
         return Err("usage: record_region <left> <top> <width> <height> <seconds> <out.mp4> [--sound] [--no-cursor] [--software]".into());
     }
@@ -41,6 +46,7 @@ fn main() -> Result<(), String> {
         system_sound: has("--sound"),
         show_cursor: !has("--no-cursor"),
         allow_hardware_encoder: !has("--software"),
+        start_at: None,
     })?;
     // Unix time of the video's first moment, to compare with events outside this process.
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?;
@@ -57,6 +63,16 @@ fn main() -> Result<(), String> {
     println!("stopped in {:?}", stopping.elapsed());
     println!("{report:#?}");
     println!("CPU {:.0}% of one core", cpu_seconds().map_err(|e| e.to_string())? * 100.0 / ran.as_secs_f64());
+    Ok(())
+}
+
+/// `trim <recording.mp4> <out.mp4> <first frame> <end frame>`
+fn trim(args: &[String]) -> Result<(), String> {
+    let frame = |index: usize| args[index].parse::<u64>().map_err(|e| format!("{}: {e}", args[index]));
+    let range = recording::FrameRange { start: frame(2)?, end: frame(3)? };
+    let started = Instant::now();
+    let length = recording::export_range(args[0].as_ref(), args[1].as_ref(), range, |_| true)?;
+    println!("exported {length:?} in {:?}", started.elapsed());
     Ok(())
 }
 

@@ -1,9 +1,11 @@
 ---
 id: TASK-18.3
 title: Start, control and stop a recording
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-12-14T23:59:44Z'
+updated_date: '2026-12-23T23:36:30Z'
 labels:
   - video
   - capture
@@ -34,3 +36,13 @@ Users need a way to choose what to record and to stop it (TASK-18, decision-2). 
 - [ ] #6 Starting a screenshot capture while recording is refused with a message, or handled in a documented way
 - [ ] #7 docs/user-guide.md documents recording
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Overlay start mode Recording: drag an area on one monitor, click a window, or F for the monitor under the pointer; command overlay_record.
+2. record_session.rs: control bar and red outline (both excluded from capture), 3 s countdown with a sound switch, the engine opened in the last second so recording starts on time, elapsed time, Stop, Cancel (with a confirming second click), a message when something went wrong.
+3. Hotkey stops; New capture and Capture options are refused with a note on the bar; Quit stops and saves first; Alt+F4 on the bar stops.
+4. Video as a capture type with a remembered sound option in the panel, and Record video in the tray menu.
+5. Tests, user guide, live check on both monitors.
+<!-- SECTION:PLAN:END -->

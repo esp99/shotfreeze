@@ -6,7 +6,26 @@
     <link rel="stylesheet" href="/src/viewer.css" />
   </head>
   <body>
-    <video id="video" controls></video>
+    <div id="stage"><video id="video" preload="auto"></video></div>
+    <div id="timeline" role="slider" tabindex="0" aria-label="Position" aria-valuemin="0">
+      <div id="track">
+        <div id="kept"></div>
+        <div id="playhead"></div>
+        <div class="handle" id="start-handle" title="Drag to set the start (I)"></div>
+        <div class="handle" id="end-handle" title="Drag to set the end (O)"></div>
+      </div>
+    </div>
+    <footer>
+      <button id="play" type="button" class="primary" title="Play or pause (Space)">Play</button>
+      <span id="time"></span>
+      <button id="set-start" type="button" title="Start at the current picture (I)">Set start</button>
+      <button id="set-end" type="button" title="End with the current picture (O)">Set end</button>
+      <button id="reset" type="button" title="Keep the whole recording">Reset</button>
+      <span id="message" role="status"></span>
+      <button id="copy-path" type="button">Copy file path</button>
+      <button id="reveal" type="button">Show in folder</button>
+      <button id="export" type="button" class="primary" title="Save as a new MP4 (Ctrl+S)">Export…</button>
+    </footer>
     <script type="module" src="/src/viewer.ts"></script>
   </body>
 </html>

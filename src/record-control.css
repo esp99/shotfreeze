@@ -1,0 +1,35 @@
+/* The recording bar looks like the scrolling capture bar (scroll-control.css), in red. */
+#bar {
+  border-color: #e5484d;
+}
+
+#dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #e5484d;
+  flex: none;
+}
+
+#dot[hidden] {
+  display: none;
+}
+
+#message {
+  font-variant-numeric: tabular-nums;
+}
+
+button {
+  white-space: nowrap;
+}
+
+button.primary,
+button.confirm {
+  border-color: #e5484d;
+  background: #e5484d;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

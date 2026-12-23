@@ -40,13 +40,29 @@ pub struct QuitState {
 /// Quits the app from the tray. Editor windows save their edits automatically, but only
 /// half a second after a change, and closing the process would not wait for that. So
 /// every open editor is first asked to save (event `app-quitting`), and the app exits
-/// once all have answered, or after `QUIT_WAIT` at the latest.
+/// once all have answered, or after `QUIT_WAIT` at the latest. A running recording is
+/// stopped and saved before that.
 pub fn quit_after_saving(app: &AppHandle) {
     let state = app.state::<QuitState>();
     // A second Quit click while waiting changes nothing.
     if state.started.swap(true, Ordering::SeqCst) {
         return;
     }
+    if crate::record_session::is_running(app) || crate::viewer::is_exporting(app) {
+        // Waiting for the video file would freeze the menu, so it happens on a thread.
+        let app = app.clone();
+        std::thread::spawn(move || {
+            crate::viewer::stop_exports(&app);
+            crate::record_session::finish_before_quit(&app);
+            save_editors_and_exit(&app);
+        });
+    } else {
+        save_editors_and_exit(app);
+    }
+}
+
+fn save_editors_and_exit(app: &AppHandle) {
+    let state = app.state::<QuitState>();
     let editors: HashSet<String> = app.webview_windows().into_keys().filter(|label| is_editor(label)).collect();
     if editors.is_empty() {
         app.exit(0);

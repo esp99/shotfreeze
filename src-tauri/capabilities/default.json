@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "Permissions for the app's own windows: the library, the capture overlays, editors, the scrolling capture control, the capture options panel, the countdown, and the viewers for recordings.",
+  "description": "Permissions for the app's own windows: the library, the capture overlays, editors, the scrolling capture control, the capture options panel, the countdown, the recording bar and outline, and the viewers for recordings.",
   "windows": [
     "main",
     "overlay-*",
@@ -9,7 +9,9 @@
     "scroll-control",
     "capture-options",
     "capture-countdown",
-    "viewer-*"
+    "viewer-*",
+    "record-control",
+    "record-outline"
   ],
   "permissions": [
     "core:default"

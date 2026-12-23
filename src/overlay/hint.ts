@@ -6,11 +6,16 @@ export interface HintState {
   /** Scrolling capture mode is on. */
   scrolling: boolean;
   /** How the overlay was opened; see `OverlayFrame.start` in `overlay.ts`. */
-  start: 'any' | 'window' | 'scrolling';
+  start: 'any' | 'window' | 'scrolling' | 'recording';
 }
 
 export function hintText({ step, scrolling, start }: HintState): string {
   if (step === 'dragging') return '';
+  if (start === 'recording') {
+    return step === 'adjusting'
+      ? 'Drag the edges to adjust · Enter to start recording · Esc to select again'
+      : 'Record a video · Drag over the area or click a window · Shift to adjust · F this whole monitor · Esc to cancel';
+  }
   if (step === 'adjusting') {
     return scrolling
       ? 'Drag the edges to adjust · Enter to start scrolling down from here · Esc to select again'
