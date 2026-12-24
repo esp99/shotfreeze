@@ -14,6 +14,12 @@ use super::timing::{frame_ticks, sound_ticks, FRAMES_PER_SECOND, SOUND_RATE};
 /// lands, at complete pictures.
 const FRAMES_PER_KEYFRAME: u32 = 2 * FRAMES_PER_SECOND;
 
+/// From this height on, video stores colours with the formula of HD television (BT.709),
+/// below it with the older one (BT.601). Players, WebView2 among them, go by the height even
+/// when the file says otherwise. Windows itself changes over at 577 lines, so recordings in
+/// between would play in slightly wrong colours.
+const HD_HEIGHT: u32 = 720;
+
 /// The form in which pictures reach the encoder.
 #[derive(Clone, Copy)]
 pub enum PictureFormat {
@@ -187,6 +193,13 @@ unsafe fn add_video(writer: &IMFSinkWriter, width: u32, height: u32, format: Pic
         PictureFormat::Decoded => MFVideoFormat_NV12,
     };
     raw.SetGUID(&MF_MT_SUBTYPE, &raw_format)?;
+    let (colour_formula, primaries) = if height < HD_HEIGHT {
+        (MFVideoTransferMatrix_BT601, MFVideoPrimaries_SMPTE170M)
+    } else {
+        (MFVideoTransferMatrix_BT709, MFVideoPrimaries_BT709)
+    };
+    encoded.SetUINT32(&MF_MT_YUV_MATRIX, colour_formula.0 as u32)?;
+    encoded.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32)?;
     for media_type in [&encoded, &raw] {
         media_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
         media_type.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
@@ -199,7 +212,36 @@ unsafe fn add_video(writer: &IMFSinkWriter, width: u32, height: u32, format: Pic
     encoder_options.SetUINT32(&CODECAPI_AVEncMPVGOPSize, FRAMES_PER_KEYFRAME)?;
     let stream = writer.AddStream(&encoded)?;
     writer.SetInputMediaType(stream, &raw, &encoder_options)?;
+    if let PictureFormat::Screen = format {
+        convert_colours_with(writer, stream, colour_formula, primaries)?;
+    }
     Ok(stream)
+}
+
+/// Tells the step that turns screen colours into video colours which formula to use. The
+/// writer adds that step itself and does not pass on what the file's media type says.
+/// The step ignores the formula unless the matching primaries are set as well.
+unsafe fn convert_colours_with(
+    writer: &IMFSinkWriter,
+    stream: u32,
+    formula: MFVideoTransferMatrix,
+    primaries: MFVideoPrimaries,
+) -> Result<()> {
+    let writer: IMFSinkWriterEx = writer.cast()?;
+    for step in 0.. {
+        let (mut category, mut transform) = (GUID::zeroed(), None);
+        // Fails after the last step.
+        if writer.GetTransformForStream(stream, step, Some(&mut category), &mut transform).is_err() {
+            break;
+        }
+        if let (true, Some(converter)) = (category == MFT_CATEGORY_VIDEO_PROCESSOR, transform) {
+            let converted = converter.GetOutputCurrentType(0)?;
+            converted.SetUINT32(&MF_MT_YUV_MATRIX, formula.0 as u32)?;
+            converted.SetUINT32(&MF_MT_VIDEO_PRIMARIES, primaries.0 as u32)?;
+            converter.SetOutputType(0, &converted, 0)?;
+        }
+    }
+    Ok(())
 }
 
 unsafe fn add_sound(writer: &IMFSinkWriter) -> Result<u32> {
