@@ -1,11 +1,11 @@
 ---
 id: TASK-18.3
 title: Start, control and stop a recording
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-14T23:59:44Z'
-updated_date: '2026-12-24T00:53:42Z'
+updated_date: '2026-12-24T12:13:31Z'
 labels:
   - video
   - capture
@@ -31,7 +31,7 @@ Users need a way to choose what to record and to stop it (TASK-18, decision-2). 
 - [x] #1 Video recording can be started from the capture options panel and from the tray menu; the overlay then selects a region, a window or a monitor, limited to one monitor
 - [x] #2 A short countdown precedes recording; while recording, a small bar next to the area shows elapsed time, a sound toggle state, Stop and Cancel, and never appears in the video
 - [x] #3 Stop (bar, the capture hotkey, or Esc when the bar has focus) saves the recording to the library and opens it in the viewer; Cancel deletes it
-- [ ] #4 The area being recorded is outlined on screen without the outline appearing in the video
+- [x] #4 The area being recorded is outlined on screen without the outline appearing in the video
 - [x] #5 Quitting from the tray during a recording stops and saves it first
 - [x] #6 Starting a screenshot capture while recording is refused with a message, or handled in a documented way
 - [x] #7 docs/user-guide.md documents recording
@@ -54,4 +54,12 @@ Users need a way to choose what to record and to stop it (TASK-18, decision-2). 
 Open: AC 1 Record video in the tray menu was not clicked; AC 4 the owner should see the outline (it cannot be photographed); write ended_early and sound_problem to the log, now they only show on the bar.
 
 2026-12-24, second session: Record video in the tray menu opens the overlay in recording mode. Why a recording ended early, lost sound, and failed writing are now in the log. The log is only visible when the app is started from a terminal: the release has no log file. At 150% the bar (660x78) and outline sit in the right place. Open: AC 4, the owner should look at the outline.
+
+2026-12-24: the owner confirmed the red outline while recording.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Recording is chosen in the overlay (area, window, monitor), counts down three seconds, and is controlled from a bar (sound, Stop, Cancel) with a red outline around the area; neither is in the video. The hotkey stops it, tray Quit saves it, other captures are refused meanwhile. Checked live on both monitors, also at 150%; the owner confirmed the outline.
+<!-- SECTION:FINAL_SUMMARY:END -->
