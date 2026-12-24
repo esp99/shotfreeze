@@ -13,7 +13,7 @@ The roadmap lives in Backlog.md, grouped into milestones:
 3. Library and editor: capture history, annotation tools, non-destructive edits, clipboard and PNG export
 4. Scrolling capture
 5. Browser full-page capture (Chrome extension)
-6. Video recording (later)
+6. Video recording
 
 ## More documentation
 
