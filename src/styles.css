@@ -208,7 +208,19 @@ button:hover {
   color: #1a7f37;
 }
 
-.card-actions button.confirm {
+/* Delete is light red from the start, so it stands apart from the harmless buttons.
+   The solid red of `.confirm` below is kept for "click again to delete". */
+.card-actions button.danger {
+  border-color: #efc1c1;
+  color: #d64545;
+}
+
+.card-actions button.danger:hover {
+  background: #fdeeee;
+}
+
+.card-actions button.confirm,
+.card-actions button.confirm:hover {
   background: #b42318;
   border-color: #b42318;
   color: #fff;

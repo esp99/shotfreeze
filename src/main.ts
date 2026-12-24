@@ -216,6 +216,8 @@ function createCard(capture: CaptureMetadata): HTMLLIElement {
   details.title = describeSource(capture.source);
   info.append(time, details);
 
+  const deleteButton = iconButton('trash', 'Delete', (button) => armOrDelete(button, capture.id));
+  deleteButton.classList.add('danger');
   const actions = document.createElement('div');
   actions.className = 'card-actions';
   // A video cannot be put on the clipboard as a picture, so recordings have no Copy image.
@@ -223,7 +225,7 @@ function createCard(capture: CaptureMetadata): HTMLLIElement {
   actions.append(
     copyButton('link', 'Copy path', copyPath),
     iconButton('folder', 'Show in folder', showInFolder),
-    iconButton('trash', 'Delete', (button) => armOrDelete(button, capture.id)),
+    deleteButton,
   );
 
   const copyImageItem = {
