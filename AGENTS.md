@@ -1,4 +1,4 @@
-# Snapshot manager
+# Shotfreeze
 
 Local, offline Windows screenshot app (capture, library, non-destructive editor) built with Tauri 2: Rust back end, TypeScript and Vite front end.
 

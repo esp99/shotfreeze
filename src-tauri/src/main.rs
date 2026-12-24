@@ -360,5 +360,5 @@ fn main() {
             set_after_capture
         ])
         .run(tauri::generate_context!())
-        .expect("failed to start Snapshot Manager");
+        .expect("failed to start Shotfreeze");
 }

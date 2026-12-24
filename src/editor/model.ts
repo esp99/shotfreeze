@@ -435,7 +435,7 @@ export function parseEdits(raw: unknown): ParseResult {
   if (!isFiniteNumber(version) || version > EDITS_VERSION) {
     return {
       ok: false,
-      reason: `These edits were saved by a newer version of Snapshot Manager (format ${String(version)}). They are shown read-only so they are not lost.`,
+      reason: `These edits were saved by a newer version of Shotfreeze (format ${String(version)}). They are shown read-only so they are not lost.`,
     };
   }
 

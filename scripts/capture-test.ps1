@@ -1,4 +1,4 @@
-# Drives one capture through the running Snapshot Manager and checks the result.
+# Drives one capture through the running Shotfreeze and checks the result.
 #
 # It presses Print Screen, makes a selection in the overlay, and compares the saved PNG
 # with a GDI screen grab taken just before. Coordinates are physical desktop pixels,
@@ -34,8 +34,8 @@ param(
 $ErrorActionPreference = 'Stop'
 
 if ($Mode -eq 'Region' -and ($Right -le $Left -or $Bottom -le $Top)) { throw "Right/Bottom must be greater than Left/Top." }
-if (-not (Get-Process snapshot-manager -ErrorAction SilentlyContinue)) {
-  throw "Snapshot Manager is not running. Start it (npm.cmd run tauri dev, or the installed app) and try again."
+if (-not (Get-Process shotfreeze -ErrorAction SilentlyContinue)) {
+  throw "Shotfreeze is not running. Start it (npm.cmd run tauri dev, or the installed app) and try again."
 }
 $settingsFile = "$env:APPDATA\local.snapshotmanager.desktop\settings.json"
 if (Test-Path $settingsFile) {
@@ -131,7 +131,7 @@ public static class CaptureTest {
     IntPtr foreground = GetForegroundWindow();
     EnumWindows((h, l) => {
       var title = new StringBuilder(256); GetWindowText(h, title, 256);
-      if (title.ToString() == "Snapshot Manager capture" && IsWindowVisible(h)) {
+      if (title.ToString() == "Shotfreeze capture" && IsWindowVisible(h)) {
         RECT r; GetWindowRect(h, out r);
         list.Add(String.Format("overlay at {0},{1} size {2}x{3}{4}", r.L, r.T, r.R - r.L, r.B - r.T, h == foreground ? " (focused)" : ""));
       }

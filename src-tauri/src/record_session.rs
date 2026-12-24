@@ -357,14 +357,14 @@ fn outline_bounds(monitor: DesktopRect, region: DesktopRect, line: i32) -> Deskt
 }
 
 fn open_control(app: &AppHandle, target: &RecordTarget) -> Result<(), String> {
-    let window = protected_window(app, CONTROL_LABEL, "record-control.html", "Snapshot Manager recording")?;
+    let window = protected_window(app, CONTROL_LABEL, "record-control.html", "Shotfreeze recording")?;
     place(&window, control_bounds(target.monitor_bounds, target.region, target.monitor_scale))?;
     show_without_focus(&window);
     Ok(())
 }
 
 fn open_outline(app: &AppHandle, target: &RecordTarget) -> Result<(), String> {
-    let window = protected_window(app, OUTLINE_LABEL, "record-outline.html", "Snapshot Manager recording outline")?;
+    let window = protected_window(app, OUTLINE_LABEL, "record-outline.html", "Shotfreeze recording outline")?;
     let line = (OUTLINE_WIDTH * target.monitor_scale).round().max(1.0) as i32;
     let bounds = outline_bounds(target.monitor_bounds, target.region, line);
     // Clicks go through to whatever is below.

@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "Snapshot manager: full page (prototype)",
+  "name": "Shotfreeze: full page (prototype)",
   "version": "0.0.1",
   "description": "Captures the whole page of the current tab as one PNG. Works offline; sends nothing anywhere.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA4HJzV7NL0FXEuivLRhh2E6apRnUP5ujH3+84Ch1SKs/H7KUjCm6iwld4B8phxqw08HlmBd7SIoZRHrfcAd64TKqaFVWpCAqtzEDuI3idZQ4Zqmunig2tNv8UoW9a+4+qN0psGrovU7xgBxOn+PVmW2bjeL5GGOuNdraQGPY7qSFe/7bdkexkJImhc1cbGY0j0ID2VA/65u8m+kJD6KnD6BeXoMTity+AfQ2zKw7fwmBaD+Ff9jT02Q+6gEYiVFvUrjXCkIv3dgmebaNRBrjbmDy+XxVCsMZ7qkXbojW3IF4DOeyI/nq2iFJHJmi06fyMlYFhNGwvvoWKKsiCKVE8OQIDAQAB",

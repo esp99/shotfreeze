@@ -51,11 +51,11 @@ and saves the capture through `CaptureLibrary::save_capture`. Chrome finds the h
 per-user registry value that the installer would write (not done by this prototype):
 
     HKCU\Software\Google\Chrome\NativeMessagingHosts\local.snapshotmanager.chrome
-      (Default) = C:\...\Snapshot Manager\chrome-host.json
+      (Default) = C:\...\Shotfreeze\chrome-host.json
 
     chrome-host.json:
-    { "name": "local.snapshotmanager.chrome", "description": "Snapshot manager",
-      "path": "snapshot-manager.exe", "type": "stdio",
+    { "name": "local.snapshotmanager.chrome", "description": "Shotfreeze",
+      "path": "shotfreeze.exe", "type": "stdio",
       "allowed_origins": ["chrome-extension://bpjdiigemfmkkpochglahmgncgokpcom/"] }
 
 Messages are JSON with a 32-bit length prefix; Chrome to host at most 64 MiB each, host to

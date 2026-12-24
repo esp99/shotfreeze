@@ -1,19 +1,18 @@
-# Snapshot Manager
+# Shotfreeze
 
-A Windows desktop app for taking, organizing, and annotating screenshots. It works offline.
+Screenshots, scrolling captures, and screen recordings for Windows 11, with a library and an editor. Shotfreeze works offline: captures stay on your computer.
+
+Press Print Screen and every monitor freezes, so you can pick exactly what you saw.
+
+- **Capture** a region (also across monitors), a window or one of its controls, a monitor, or everything, at once or after a delay.
+- **Scrolling capture** stitches long pages and lists into one image.
+- **Record** a region, window, or monitor to MP4, with the computer's sound if you like, and trim it afterwards.
+- **Edit** with arrows, shapes, text, callouts, numbered steps, highlight, blur, pixelate, and crop. The original is never changed, and every edit stays editable.
+- **Library** of everything you captured, with copy, copy path, and show in folder.
 
 ## Status
 
-The app runs from the tray. A capture freezes every monitor and shows an overlay for selecting a region (TASK-4), a window or control (TASK-5), one monitor, or all monitors (TASK-6). The main window is a thumbnail library of past captures (TASK-8). Opening a capture shows it in the editor (TASK-9) with zoom, pan, and undo/redo. The editor has shapes (TASK-11), text, callouts, and numbered steps (TASK-12), highlight, blur, and pixelate (TASK-13), crop (TASK-10), and copy and PNG export (TASK-14). All edits are editable objects stored next to the untouched original.
-
-The roadmap lives in Backlog.md, grouped into milestones:
-
-1. App shell: Tauri scaffold, tray, global hotkey, capture storage
-2. Region and window capture: frozen-screen overlay with region, window, and full-screen selection
-3. Library and editor: capture history, annotation tools, non-destructive edits, clipboard and PNG export
-4. Scrolling capture
-5. Browser full-page capture (Chrome extension)
-6. Video recording
+Early version, tested on Windows 11 only. There is no download yet: build it as described below. A browser extension for full-page captures is planned.
 
 ## More documentation
 
@@ -37,6 +36,7 @@ Run these from the repository root:
 npm.cmd ci
 npm.cmd run tauri dev      # run the app with hot reload
 npm.cmd run tauri build    # installer at src-tauri\target\release\bundle\nsis\
+powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1   # the same, for sharing: without personal folder names
 npm.cmd test               # editor logic tests (Node runs the TypeScript directly)
 cd src-tauri; cargo test   # storage, crop, and stitching tests
 ```
@@ -52,3 +52,7 @@ backlog board            # Kanban board in the terminal
 backlog browser          # web UI at http://localhost:6420
 backlog task list --plain
 ```
+
+## Licence
+
+[MIT](LICENSE)

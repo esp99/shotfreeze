@@ -230,7 +230,7 @@ fn begin_capture(app: &AppHandle, capture_type: CaptureType) {
 fn open_countdown_window(app: &AppHandle) -> Result<(), String> {
     close_countdown_window(app);
     let window = WebviewWindowBuilder::new(app, COUNTDOWN_LABEL, WebviewUrl::App("capture-countdown.html".into()))
-        .title("Snapshot Manager countdown")
+        .title("Shotfreeze countdown")
         .decorations(false)
         .resizable(false)
         .shadow(false)

@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Snapshot Manager",
+  "productName": "Shotfreeze",
   "version": "0.1.0",
   "identifier": "local.snapshotmanager.desktop",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Snapshot Manager",
+        "title": "Shotfreeze",
         "width": 1100,
         "height": 760,
         "minWidth": 640,

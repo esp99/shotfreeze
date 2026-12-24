@@ -233,7 +233,7 @@ fn overlay_window(app: &AppHandle, index: usize) -> Result<WebviewWindow, String
         return Ok(window);
     }
     WebviewWindowBuilder::new(app, &label, WebviewUrl::App("overlay.html".into()))
-        .title("Snapshot Manager capture")
+        .title("Shotfreeze capture")
         .decorations(false)
         .resizable(false)
         .shadow(false)

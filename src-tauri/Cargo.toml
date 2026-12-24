@@ -1,6 +1,8 @@
 [package]
-name = "snapshot-manager"
+name = "shotfreeze"
 version = "0.1.0"
+description = "Screenshots, scrolling captures, and screen recordings for Windows, offline"
+license = "MIT"
 edition = "2021"
 
 [build-dependencies]

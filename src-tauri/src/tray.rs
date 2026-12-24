@@ -15,7 +15,7 @@ pub fn create_tray(app: &App) -> tauri::Result<()> {
 
     TrayIconBuilder::with_id("main-tray")
         .icon(app.default_window_icon().expect("bundle has an icon").clone())
-        .tooltip("Snapshot Manager")
+        .tooltip("Shotfreeze")
         .menu(&menu)
         // Right click opens the menu; left click opens the library.
         .show_menu_on_left_click(false)

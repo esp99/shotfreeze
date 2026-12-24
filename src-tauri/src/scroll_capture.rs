@@ -814,7 +814,7 @@ fn open_control_window(app: &AppHandle, target: &ScrollTarget) -> Result<Desktop
     let window = match app.get_webview_window(CONTROL_WINDOW_LABEL) {
         Some(window) => window,
         None => WebviewWindowBuilder::new(app, CONTROL_WINDOW_LABEL, WebviewUrl::App("scroll-control.html".into()))
-            .title("Snapshot Manager scrolling capture")
+            .title("Shotfreeze scrolling capture")
             .decorations(false)
             .resizable(false)
             .shadow(false)

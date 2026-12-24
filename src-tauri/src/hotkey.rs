@@ -52,7 +52,7 @@ pub fn register_capture_hotkey(app: &AppHandle, shortcut_text: &str) -> HotkeySt
 
     let is_plain_print_screen = shortcut.key == Code::PrintScreen && shortcut.mods.is_empty();
     let error = (is_plain_print_screen && print_screen_opens_snipping_tool()).then(|| {
-        "Windows opens Snipping Tool when Print Screen is pressed, so Snapshot Manager never receives it. \
+        "Windows opens Snipping Tool when Print Screen is pressed, so Shotfreeze never receives it. \
          Turn off \"Use the Print screen key to open screen capture\" in Windows Settings \
          (Bluetooth & devices > Keyboard; on older Windows 11 versions, Accessibility > Keyboard), \
          or choose a different hotkey."
@@ -103,7 +103,7 @@ fn report_conflict(app: &AppHandle, error: &str) {
     }
     app.dialog()
         .message(format!(
-            "{error}\n\nYou can still capture from the tray icon, or choose a different hotkey in Snapshot Manager."
+            "{error}\n\nYou can still capture from the tray icon, or choose a different hotkey in Shotfreeze."
         ))
         .title("Capture hotkey unavailable")
         .kind(MessageDialogKind::Warning)

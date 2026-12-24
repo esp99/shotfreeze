@@ -297,7 +297,7 @@ mod tests {
     use super::*;
 
     fn temp_config_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("snapshot-manager-settings-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("shotfreeze-settings-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         dir
     }
