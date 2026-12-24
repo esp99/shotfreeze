@@ -6,20 +6,23 @@ State on 2026-12-24. Finished work is described in its commits and issues, not h
 
 - The app is called Shotfreeze (MIT). Screenshots, the library, the editor, scrolling capture, and video recording are built and checked.
 - The data folder `local.snapshotmanager.desktop` and the `SNAPSHOT_MANAGER_*` test variables keep the old name on purpose, so captures and settings are still found.
-- `main` is local only. The owner's name was removed from the whole history, so commit IDs from 2026-12-06 on changed. The backup in `.operator\history` contains the name: never publish it.
+- Published at https://github.com/esp99/shotfreeze: only `main` and the tag `backlog-archive`. Never push the other local branches or anything from `.operator\`.
+- Before each push, `python .operator\publish-scan.py` (on the owner's computer) looks for personal data and keys in everything that would be public.
+- There is no download yet: the installer lacks the licence notices (#4).
 - `src-tauri\target\release\shotfreeze.exe` is current. The owner may still be running the older `snapshot-manager.exe`.
 
-## Next
+## Next (issues labelled `accepted`)
 
-1. The owner creates the GitHub repository; push only `main` (TASK-43).
-2. Licence notices of the dependencies in the installer (TASK-43, needed before offering a download).
-3. Scrolling capture: the remaining live checks (TASK-39.4 criterion 3, TASK-39.6 on a scaled monitor).
+1. #4: licence notices of the dependencies in the installer, needed before offering a download.
+2. #1: the remaining live checks of scrolling capture, on a scaled monitor too.
+3. #7: the recording bar keeps saying "with sound" after the sound device disappears.
 
 ## Waiting for the owner
 
-- Trying scrolling capture by hand (TASK-39.6, part C of `docs/scrolling-test-plan.md`).
-- How stopping a scrolling capture should work (TASK-39.5).
-- The questions about the Chrome extension (notes of TASK-17), before TASK-36 to 38.
+- #1: trying scrolling capture by hand (part C of `docs/scrolling-test-plan.md`).
+- #2: how stopping a scrolling capture should work.
+- #3: the questions about the browser extension.
+- #5 and #6: whether recording the microphone and exporting GIFs are wanted.
 
 ## Known limits
 
