@@ -243,7 +243,13 @@ impl Session {
             // A failure here only leaves the sound a moment shorter than the picture.
             let _ = self.encoder.write_sound(&silent_bytes(silence), position);
         }
-        self.encoder.finish().map_err(explain("Could not finish the video file"))?;
+        // When writing failed, for example on a full disk, finishing usually fails too. The
+        // first problem is then the one that explains it.
+        let ended_early = self.report.ended_early.take();
+        self.encoder.finish().map_err(|error| {
+            ended_early.clone().unwrap_or_else(|| explain("Could not finish the video file")(error))
+        })?;
+        self.report.ended_early = ended_early;
         self.report.duration = Duration::from_nanos(length as u64 * 100);
         self.report.late_frames = self.clock.late;
         self.report.dropped_frames = self.clock.dropped;

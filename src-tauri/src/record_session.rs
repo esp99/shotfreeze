@@ -219,9 +219,16 @@ fn run_session(app: &AppHandle, target: &RecordTarget) -> Result<Option<String>,
                 report.late_frames,
                 report.dropped_frames
             );
+            if let Some(reason) = &report.ended_early {
+                eprintln!("The recording ended early. {reason}");
+            }
+            if let Some(reason) = &report.sound_problem {
+                eprintln!("The recording lost its sound. {reason}");
+            }
             message_about(&report)
         }
         Err(error) => {
+            eprintln!("The recording was not completed. {error}");
             // What reached the disk can usually be played, as after a crash.
             library.keep_unfinished_recording(id);
             Some(format!("The recording may be incomplete. {error}"))
