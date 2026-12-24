@@ -44,8 +44,9 @@ mod win32 {
     use windows::Win32::Foundation::{HWND, LPARAM, RECT};
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumChildWindows, EnumWindows, GetClassNameW, GetWindowLongPtrW, GetWindowRect, GetWindowTextW,
-        IsIconic, IsWindowVisible, GWL_EXSTYLE, WS_EX_TRANSPARENT,
+        EnumChildWindows, EnumWindows, GetClassNameW, GetWindowDisplayAffinity, GetWindowLongPtrW,
+        GetWindowRect, GetWindowTextW, IsIconic, IsWindowVisible, GWL_EXSTYLE, WDA_EXCLUDEFROMCAPTURE,
+        WS_EX_TRANSPARENT,
     };
 
     /// Window classes of the desktop background. Hovering the empty desktop should not
@@ -80,6 +81,12 @@ mod win32 {
             // Click-through windows (screen recorders' and GPU overlays, for example)
             // are invisible to the user, so they should not be picked either.
             if GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT.0 != 0 {
+                return None;
+            }
+            // Windows that ask to be left out of screen captures are not in the frozen picture,
+            // this app's own message about a failure (`notice.rs`) among them.
+            let mut affinity = 0;
+            if GetWindowDisplayAffinity(hwnd, &mut affinity).is_ok() && affinity == WDA_EXCLUDEFROMCAPTURE.0 {
                 return None;
             }
             if DESKTOP_CLASSES.contains(&class_name(hwnd).as_str()) {

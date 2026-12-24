@@ -41,6 +41,8 @@ const READY_TIMEOUT: Duration = Duration::from_secs(10);
 
 struct CaptureSession {
     id: u64,
+    /// Held while the overlays are open; whoever takes the session decides when it ends.
+    lock: CaptureLock,
     monitors: Vec<FrozenMonitor>,
     /// Windows on screen when the capture started, topmost first.
     windows: Vec<ScreenWindow>,
@@ -78,12 +80,59 @@ pub enum FullScreen {
 /// Overlay bookkeeping, registered with `app.manage` next to `AppState`.
 #[derive(Default)]
 pub struct OverlayState {
-    /// True from the moment a capture starts until its overlays close. A second hotkey
-    /// press during that time is ignored. `AtomicBool` can be flipped from any thread
+    /// True while a `CaptureLock` exists. `AtomicBool` can be flipped from any thread
     /// without a lock.
     active: AtomicBool,
     next_session_id: AtomicU64,
     session: Mutex<Option<CaptureSession>>,
+}
+
+/// The right to capture. There is at most one, so while it exists a second hotkey press is
+/// ignored. A scrolling capture and a recording keep it after the overlays have closed.
+///
+/// It is given back in `drop`, which Rust runs wherever the value goes out of scope, also
+/// when the code holding it crashes (panics). So a crash can never block later captures.
+pub struct CaptureLock {
+    app: AppHandle,
+}
+
+impl CaptureLock {
+    /// Returns `None` if a capture is already running.
+    fn take(app: &AppHandle) -> Option<Self> {
+        // `compare_exchange` sets `active` to true only if it was false, in one step, so two
+        // quick hotkey presses can't both start a capture.
+        app.state::<OverlayState>()
+            .active
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .ok()?;
+        Some(CaptureLock { app: app.clone() })
+    }
+}
+
+impl Drop for CaptureLock {
+    fn drop(&mut self) {
+        self.app.state::<OverlayState>().active.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Runs `work` and turns a crash (panic) in it into an ordinary error, so the user can be
+/// told about it. Rust has already printed where it happened.
+pub fn catch_crash<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    // `AssertUnwindSafe`: `work` may leave something half done, but nothing it was working on
+    // is used after a crash.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
+        .unwrap_or_else(|_| Err("Shotfreeze ran into an internal error.".to_string()))
+}
+
+/// Test aid: `SNAPSHOT_MANAGER_TEST_CRASH=<place>` crashes the first time the code gets to
+/// that place.
+pub fn crash_for_test(place: &str) {
+    static CRASHED: AtomicBool = AtomicBool::new(false);
+    if std::env::var("SNAPSHOT_MANAGER_TEST_CRASH").is_ok_and(|wanted| wanted == place)
+        && !CRASHED.swap(true, Ordering::SeqCst)
+    {
+        panic!("this is a test");
+    }
 }
 
 /// What an overlay page needs to draw its monitor.
@@ -117,24 +166,12 @@ pub struct OverlayFrame {
 pub fn start_capture(app: &AppHandle, start: OverlayStart) {
     let app = app.clone();
     std::thread::spawn(move || {
-        if !take_capture_lock(&app) {
-            return;
-        }
-        if let Err(error) = open_overlays(&app, start) {
+        let Some(lock) = CaptureLock::take(&app) else { return };
+        if let Err(error) = catch_crash(|| open_overlays(&app, start, lock)) {
             end_session(&app);
-            report_failure(&app, error);
+            report_failure(&app, format!("The capture could not start. {error}"));
         }
     });
-}
-
-/// Marks a capture as running. Returns false if one already is.
-fn take_capture_lock(app: &AppHandle) -> bool {
-    // `compare_exchange` sets `active` to true only if it was false, in one step, so two
-    // quick hotkey presses can't both start a capture.
-    app.state::<OverlayState>()
-        .active
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_ok()
 }
 
 /// True while a capture is running: overlays open, or a scrolling capture going on.
@@ -147,17 +184,15 @@ pub fn capture_in_progress(app: &AppHandle) -> bool {
 pub fn capture_full_screen(app: &AppHandle, which: FullScreen) {
     let app = app.clone();
     std::thread::spawn(move || {
-        if !take_capture_lock(&app) {
-            return;
-        }
-        let cursor = app.cursor_position().ok();
-        let monitors = capture::freeze_all_monitors();
-        release_capture_lock(&app);
-        let result = monitors.and_then(|monitors| full_screen_image(&monitors, which, cursor, 0));
-        match result {
-            Ok((image, source)) => save_capture(&app, image, source),
-            Err(error) => report_failure(&app, error),
-        }
+        let Some(lock) = CaptureLock::take(&app) else { return };
+        save_or_report(&app, || {
+            let cursor = app.cursor_position().ok();
+            let monitors = capture::freeze_all_monitors()?;
+            crash_for_test("full-screen");
+            // The next capture may start while this one is being saved.
+            drop(lock);
+            full_screen_image(&monitors, which, cursor, 0)
+        });
     });
 }
 
@@ -189,9 +224,10 @@ fn full_screen_image(
     }
 }
 
-fn open_overlays(app: &AppHandle, start: OverlayStart) -> Result<(), String> {
+fn open_overlays(app: &AppHandle, start: OverlayStart, lock: CaptureLock) -> Result<(), String> {
     let state = app.state::<OverlayState>();
     let monitors = capture::freeze_all_monitors()?;
+    crash_for_test("freeze");
     // Listed right after the freeze, while the overlays are still hidden, so the list
     // matches the frozen frames and doesn't include the overlays themselves.
     let windows = window_list::visible_windows();
@@ -203,6 +239,7 @@ fn open_overlays(app: &AppHandle, start: OverlayStart) -> Result<(), String> {
 
     *state.session.lock().unwrap() = Some(CaptureSession {
         id: session_id,
+        lock,
         ready: vec![false; monitors.len()],
         monitors,
         windows,
@@ -210,6 +247,7 @@ fn open_overlays(app: &AppHandle, start: OverlayStart) -> Result<(), String> {
         shown: false,
     });
 
+    crash_for_test("overlay");
     for (index, (position, size)) in bounds.iter().enumerate() {
         let window = overlay_window(app, index)?;
         // Move first, then resize: moving onto a monitor with a different scaling makes
@@ -285,7 +323,8 @@ fn watch_for_stuck_overlays(app: &AppHandle, session_id: u64) {
             session.as_ref().is_some_and(|s| s.id == session_id && !s.shown)
         };
         if stuck {
-            end_session(&app);
+            // Closes the overlays and gives the capture lock back.
+            drop(take_session(&app, session_id));
             report_failure(&app, "The capture overlay did not open in time.".to_string());
         }
     });
@@ -293,13 +332,13 @@ fn watch_for_stuck_overlays(app: &AppHandle, session_id: u64) {
 
 /// Hides the overlays, drops the frozen frames, and allows the next capture.
 fn end_session(app: &AppHandle) {
-    hide_overlays_and_drop_session(app);
-    release_capture_lock(app);
+    let session = app.state::<OverlayState>().session.lock().unwrap().take();
+    hide_overlays(app);
+    // Dropping the session gives the capture lock back, now that the overlays are gone.
+    drop(session);
 }
 
-fn hide_overlays_and_drop_session(app: &AppHandle) {
-    let state = app.state::<OverlayState>();
-    state.session.lock().unwrap().take();
+fn hide_overlays(app: &AppHandle) {
     for (label, window) in app.webview_windows() {
         if is_overlay(&label) {
             let _ = window.hide();
@@ -307,20 +346,21 @@ fn hide_overlays_and_drop_session(app: &AppHandle) {
     }
 }
 
-/// Allows the next capture. A scrolling capture keeps the lock after the overlays close
-/// and calls this when it is done, so the hotkey cannot start a capture meanwhile.
-pub fn release_capture_lock(app: &AppHandle) {
-    app.state::<OverlayState>().active.store(false, Ordering::SeqCst);
-}
-
 /// Ends the capture without saving, e.g. when an overlay is closed with Alt+F4.
 pub fn cancel(app: &AppHandle) {
-    if app.state::<OverlayState>().active.load(Ordering::SeqCst) {
-        end_session(app);
-    }
+    end_session(app);
 }
 
+/// Tells the user that something went wrong, in a small window of its own (`notice.rs`),
+/// because the library window is usually hidden.
 pub fn report_failure(app: &AppHandle, error: String) {
+    log_failure(app, &error);
+    crate::notice::show(app, error);
+}
+
+/// For failures that the user already sees elsewhere, such as on the recording bar: only
+/// prints them and shows them in the library window.
+pub fn log_failure(app: &AppHandle, error: &str) {
     eprintln!("Capture failed: {error}");
     let _ = app.emit("capture-failed", error);
 }
@@ -404,22 +444,29 @@ pub fn overlay_ready(window: WebviewWindow, session_id: u64) {
     }
 }
 
-/// Ends the capture session `session_id` and hands back its frozen frames, or `None` if
-/// that session is no longer current (already confirmed or cancelled).
-fn finish_session(app: &AppHandle, session_id: u64) -> Option<CaptureSession> {
-    let session = take_session(app, session_id)?;
-    // Hide the overlays right away; encoding the PNG happens in the background.
-    end_session(app);
-    Some(session)
+/// The frozen screens of a capture whose overlays have closed.
+struct FrozenScreens {
+    monitors: Vec<FrozenMonitor>,
+    windows: Vec<ScreenWindow>,
 }
 
-/// Takes the session's data out of the shared state if `session_id` is still current.
-fn take_session(app: &AppHandle, session_id: u64) -> Option<CaptureSession> {
-    let mut slot = app.state::<OverlayState>().inner().session.lock().unwrap();
-    if slot.as_ref().map(|s| s.id) != Some(session_id) {
-        return None;
-    }
-    slot.take()
+/// Closes the overlays of the capture session `session_id`, allows the next capture, and
+/// hands back the frozen screens. `None` if that session is no longer current (already
+/// confirmed or cancelled).
+fn finish_session(app: &AppHandle, session_id: u64) -> Option<FrozenScreens> {
+    // The lock is dropped here. Encoding the PNG happens in the background.
+    take_session(app, session_id).map(|(screens, _lock)| screens)
+}
+
+/// Like `finish_session`, but keeps other captures from starting for as long as the caller
+/// keeps the lock.
+fn take_session(app: &AppHandle, session_id: u64) -> Option<(FrozenScreens, CaptureLock)> {
+    let session = {
+        let mut slot = app.state::<OverlayState>().inner().session.lock().unwrap();
+        slot.take_if(|session| session.id == session_id)?
+    };
+    hide_overlays(app);
+    Some((FrozenScreens { monitors: session.monitors, windows: session.windows }, session.lock))
 }
 
 /// Builds the image from the frozen frames and saves it to the library on a background
@@ -427,25 +474,42 @@ fn take_session(app: &AppHandle, session_id: u64) -> Option<CaptureSession> {
 ///
 /// `make_capture` is a closure: a small function value that carries the data it needs
 /// (`move` hands it ownership). `Send + 'static` says it can safely run on another thread.
-fn save_in_background<F>(app: AppHandle, session: CaptureSession, make_capture: F)
+fn save_in_background<F>(app: AppHandle, screens: FrozenScreens, make_capture: F)
 where
     F: FnOnce(&[FrozenMonitor]) -> Result<(RgbaImage, CaptureSource), String> + Send + 'static,
 {
-    std::thread::spawn(move || match make_capture(&session.monitors) {
-        Ok((image, source)) => save_capture(&app, image, source),
-        Err(error) => report_failure(&app, error),
+    std::thread::spawn(move || save_or_report(&app, || make_capture(&screens.monitors)));
+}
+
+/// Makes the image with `make_capture` and saves it. The user is told when that fails, also
+/// when the code crashes.
+fn save_or_report(app: &AppHandle, make_capture: impl FnOnce() -> Result<(RgbaImage, CaptureSource), String>) {
+    let saved = catch_crash(|| {
+        let (image, source) = make_capture()?;
+        crash_for_test("save");
+        save_capture(app, image, source)
     });
+    if let Err(error) = saved {
+        report_failure(app, not_saved(&error));
+    }
+}
+
+/// What the user is told about a capture that did not reach the library.
+pub fn not_saved(reason: &str) -> String {
+    format!("The capture was not saved. {reason}")
 }
 
 /// Saves a finished capture to the library, tells the library window, and runs the
-/// after-capture action. Also used by the scrolling capture.
-pub fn save_capture(app: &AppHandle, image: RgbaImage, source: CaptureSource) {
-    let metadata = match app.state::<AppState>().library.save_capture(&image, source) {
-        Ok(metadata) => metadata,
-        Err(error) => return report_failure(app, error),
-    };
+/// after-capture action. Also used by the scrolling capture. An error means that the capture
+/// was not saved, and the caller must tell the user.
+pub fn save_capture(app: &AppHandle, image: RgbaImage, source: CaptureSource) -> Result<(), String> {
+    let metadata = app.state::<AppState>().library.save_capture(&image, source)?;
     let _ = app.emit("library-changed", &metadata.id);
-    run_after_capture_action(app, image, &metadata.id);
+    // The capture is safe from here on, so a crash below must not say that it was not saved.
+    if let Err(error) = catch_crash(|| Ok(run_after_capture_action(app, image, &metadata.id))) {
+        report_failure(app, format!("The capture was saved, but what should happen next failed. {error}"));
+    }
+    Ok(())
 }
 
 /// Runs the after-capture setting once the capture is safely in the library: copies the
@@ -455,12 +519,12 @@ fn run_after_capture_action(app: &AppHandle, image: RgbaImage, capture_id: &str)
     let action = app.state::<AppState>().settings.lock().unwrap().after_capture;
     if action.copies() {
         if let Err(error) = crate::export::copy_image_to_clipboard(app, image) {
-            report_failure(app, error);
+            report_failure(app, format!("The capture was saved, but not copied. {error}"));
         }
     }
     if action.opens_editor() {
         if let Err(error) = crate::editor::open_editor_window(app, capture_id) {
-            report_failure(app, error);
+            report_failure(app, format!("The capture was saved, but the editor did not open. {error}"));
         }
     }
 }
@@ -538,8 +602,7 @@ pub fn overlay_confirm_window(app: AppHandle, session_id: u64, window: usize, co
 /// until the scrolling capture ends (see `scroll_capture.rs`).
 #[tauri::command]
 pub fn overlay_scroll_capture(app: AppHandle, session_id: u64, area: DesktopRect) {
-    let Some(session) = take_session(&app, session_id) else { return };
-    hide_overlays_and_drop_session(&app);
+    let Some((session, lock)) = take_session(&app, session_id) else { return };
     let target = capture::monitor_with_most_of(&session.monitors, &area).and_then(|monitor| {
         let region = area.intersection(&monitor.bounds())?;
         Some(crate::scroll_capture::ScrollTarget {
@@ -550,9 +613,9 @@ pub fn overlay_scroll_capture(app: AppHandle, session_id: u64, area: DesktopRect
         })
     });
     match target {
-        Some(target) => crate::scroll_capture::start(&app, target),
+        Some(target) => crate::scroll_capture::start(&app, target, lock),
         None => {
-            release_capture_lock(&app);
+            drop(lock);
             report_failure(&app, "The scrolling capture area is not on a monitor.".to_string());
         }
     }
@@ -567,8 +630,7 @@ pub fn overlay_scroll_capture(app: AppHandle, session_id: u64, area: DesktopRect
 pub fn overlay_record(window: WebviewWindow, session_id: u64, area: Option<DesktopRect>, picked: Option<usize>) {
     let app = window.app_handle().clone();
     let cursor = app.cursor_position().ok();
-    let Some(session) = take_session(&app, session_id) else { return };
-    hide_overlays_and_drop_session(&app);
+    let Some((session, lock)) = take_session(&app, session_id) else { return };
     let monitor = match &area {
         Some(area) => capture::monitor_with_most_of(&session.monitors, area),
         None => cursor
@@ -586,9 +648,9 @@ pub fn overlay_record(window: WebviewWindow, session_id: u64, area: Option<Deskt
         Some(crate::record_session::RecordTarget { monitor_bounds, monitor_scale, region, source })
     });
     match target {
-        Some(target) => crate::record_session::start(&app, target),
+        Some(target) => crate::record_session::start(&app, target, lock),
         None => {
-            release_capture_lock(&app);
+            drop(lock);
             report_failure(&app, "The area to record is not on a monitor.".to_string());
         }
     }
@@ -609,10 +671,7 @@ pub fn overlay_delay(app: AppHandle, session_id: u64, start: OverlayStart, secon
 
 #[tauri::command]
 pub fn overlay_cancel(app: AppHandle, session_id: u64) {
-    let current = app.state::<OverlayState>().inner().session.lock().unwrap().as_ref().map(|s| s.id);
-    if current == Some(session_id) {
-        end_session(&app);
-    }
+    drop(take_session(&app, session_id));
 }
 
 #[cfg(test)]

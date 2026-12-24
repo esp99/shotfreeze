@@ -264,15 +264,15 @@ fn close_countdown_window(app: &AppHandle) {
 }
 
 /// A monitor's work area (without the taskbar) in physical desktop pixels.
-struct WorkArea {
-    x: i32,
-    y: i32,
-    width: u32,
-    height: u32,
-    scale: f64,
+pub struct WorkArea {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub scale: f64,
 }
 
-fn work_area_under_pointer(app: &AppHandle) -> WorkArea {
+pub fn work_area_under_pointer(app: &AppHandle) -> WorkArea {
     let monitor = app
         .cursor_position()
         .ok()
@@ -293,7 +293,7 @@ fn work_area_under_pointer(app: &AppHandle) -> WorkArea {
     }
 }
 
-fn scaled(size: (f64, f64), scale: f64) -> (u32, u32) {
+pub fn scaled(size: (f64, f64), scale: f64) -> (u32, u32) {
     ((size.0 * scale).round() as u32, (size.1 * scale).round() as u32)
 }
 

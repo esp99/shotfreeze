@@ -136,7 +136,8 @@ impl CaptureLibrary {
         &self.root
     }
 
-    /// Saves a new capture as a lossless PNG plus its metadata and returns the metadata.
+    /// Saves a new capture as a lossless PNG plus its metadata and returns the metadata. An
+    /// error only names the reason; the caller says that the capture was not saved.
     pub fn save_capture(&self, image: &RgbaImage, source: CaptureSource) -> Result<CaptureMetadata, String> {
         let captured_at = Local::now();
         let id = new_capture_id(captured_at);
@@ -170,7 +171,7 @@ impl CaptureLibrary {
 
         if let Err(error) = write_result {
             let _ = fs::remove_dir_all(&partial_dir);
-            return Err(format!("Could not save capture: {error}"));
+            return Err(format!("Could not write to {}: {error}", self.root.display()));
         }
         Ok(metadata)
     }

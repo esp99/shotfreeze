@@ -7,6 +7,7 @@ mod editor;
 mod export;
 mod hotkey;
 mod library;
+mod notice;
 mod overlay;
 mod protocol;
 mod record_session;
@@ -281,6 +282,7 @@ fn main() {
             app.manage(viewer::ExportState::default());
             app.manage(editor::QuitState::default());
             app.manage(capture_options::CountdownState::default());
+            app.manage(notice::NoticeState::default());
 
             tray::create_tray(app)?;
             hotkey::apply_capture_hotkey(app.handle(), &hotkey_text);
@@ -357,6 +359,8 @@ fn main() {
             capture_options::close_capture_options,
             capture_options::capture_countdown_status,
             capture_options::cancel_capture_countdown,
+            notice::notice_messages,
+            notice::close_notice,
             get_hotkey_status,
             set_capture_hotkey,
             get_after_capture,

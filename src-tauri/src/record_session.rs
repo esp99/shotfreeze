@@ -15,8 +15,8 @@
 
 use crate::capture::DesktopRect;
 use crate::capture_options::show_without_focus;
-use crate::library::CaptureSource;
-use crate::overlay::{self, OverlayStart};
+use crate::library::{CaptureLibrary, CaptureSource};
+use crate::overlay::{self, CaptureLock, OverlayStart};
 use crate::recording::{self, Recording, RecordingOptions, RecordingReport};
 use crate::AppState;
 use serde::Serialize;
@@ -137,9 +137,9 @@ fn take_request(app: &AppHandle) -> Option<Request> {
     app.state::<RecordState>().request.lock().unwrap().take()
 }
 
-/// Starts the countdown and then the recording, on a background thread. The caller holds
-/// the capture lock, which is released when the recording is over.
-pub fn start(app: &AppHandle, target: RecordTarget) {
+/// Starts the countdown and then the recording, on a background thread. It keeps the capture
+/// lock until the recording is over.
+pub fn start(app: &AppHandle, target: RecordTarget, lock: CaptureLock) {
     let app = app.clone();
     let state = app.state::<RecordState>();
     state.running.store(true, Ordering::SeqCst);
@@ -147,8 +147,10 @@ pub fn start(app: &AppHandle, target: RecordTarget) {
     state.note.lock().unwrap().take();
     std::thread::spawn(move || {
         let state = app.state::<RecordState>();
-        let message = run_session(&app, &target).unwrap_or_else(|error| {
-            overlay::report_failure(&app, error.clone());
+        let message = overlay::catch_crash(|| run_session(&app, &target)).unwrap_or_else(|error| {
+            // After a crash the part that was recorded may be in the library.
+            let _ = app.emit("library-changed", ());
+            overlay::log_failure(&app, &error);
             Some(error)
         });
         close_window(&app, OUTLINE_LABEL);
@@ -158,8 +160,21 @@ pub fn start(app: &AppHandle, target: RecordTarget) {
         close_window(&app, CONTROL_LABEL);
         state.status.lock().unwrap().take();
         state.running.store(false, Ordering::SeqCst);
-        overlay::release_capture_lock(&app);
+        drop(lock);
     });
+}
+
+/// Lists the recording in the library again if the code between crashes, with whatever
+/// reached the disk. Does nothing after an ordinary end, when it is listed or gone already.
+struct RunningEntry<'a> {
+    library: &'a CaptureLibrary,
+    id: &'a str,
+}
+
+impl Drop for RunningEntry<'_> {
+    fn drop(&mut self) {
+        self.library.keep_unfinished_recording(self.id);
+    }
 }
 
 /// Runs one recording. Returns what the user should be told afterwards, if anything.
@@ -181,6 +196,7 @@ fn run_session(app: &AppHandle, target: &RecordTarget) -> Result<Option<String>,
     let library = &app.state::<AppState>().library;
     let metadata = library.begin_recording(size, target.source.clone(), sound)?;
     let id = &metadata.id;
+    let _entry = RunningEntry { library, id };
     let started = library.original_path(id).and_then(|output| {
         Recording::start(RecordingOptions {
             region: target.region,
@@ -262,6 +278,7 @@ fn countdown_status(app: &AppHandle, starts_at: Instant, sound_locked: bool) -> 
 
 /// Shows the elapsed time until the user ends the recording or it ends by itself.
 fn wait_for_the_end(app: &AppHandle, recording: &Recording, sound: bool) -> Request {
+    overlay::crash_for_test("record");
     loop {
         match take_request(app) {
             Some(request @ (Request::Stop | Request::Cancel)) => return request,
@@ -298,11 +315,10 @@ fn message_about(report: &RecordingReport) -> Option<String> {
 fn show_message(app: &AppHandle, target: &RecordTarget, text: String) {
     let state = app.state::<RecordState>();
     take_request(app);
-    publish(app, RecordStatus::Message { text });
+    publish(app, RecordStatus::Message { text: text.clone() });
     // An area that cannot be recorded is refused before the bar opens.
     if app.get_webview_window(CONTROL_LABEL).is_none() && open_control(app, target).is_err() {
-        // The library window shows failures too.
-        return crate::show_main_window(app);
+        return crate::notice::show(app, text);
     }
     let shown = Instant::now();
     while shown.elapsed() < MESSAGE_TIME && take_request(app).is_none() && !state.quitting.load(Ordering::SeqCst) {

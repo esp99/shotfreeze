@@ -28,6 +28,13 @@ Then:
 - Scripts that read window positions must set per-monitor DPI awareness to get physical pixels.
 - The export Save dialog is a child of the editor window in UI Automation, and its File name box was not found by name or id. WScript `SendKeys` (Alt+N, type the path, Enter) reaches it but dropped characters from a long path; use a short path or ask the owner to save.
 
+## Making a capture fail
+
+- `SNAPSHOT_MANAGER_TEST_CRASH=<place>` crashes the code once at that place: `freeze`, `overlay`, `full-screen`, `save`, `scroll`, or `record`.
+- `SNAPSHOT_MANAGER_SCROLL_TEST_FAIL=1` acts as if the screen cannot be read, and `SNAPSHOT_MANAGER_SCROLL_TEST_NO_WHEEL=1` as if the window does not scroll.
+- A library that cannot be written to: `icacls <folder> /deny "<user>:(OI)(CI)(WD,AD)"`, and `/remove:d "<user>"` afterwards.
+- With **Copy** as the after-capture action a test capture replaces the owner's clipboard. Choose **Only save** (`set_after_capture` with `save`) first.
+
 ## Checking a capture: `scripts\capture-test.ps1`
 
 It checks one capture end to end and prints PASS or CHECK. It presses Print Screen, makes the selection with simulated input, and compares the saved PNG with a GDI grab. On CHECK it says where the differences are and saves the reference image to `.operator\`.

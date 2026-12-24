@@ -86,6 +86,9 @@
 - After every capture, the image is saved to the library and then, by default, opened in the editor, where you can annotate it or press **Copy** to put it on the clipboard.
   Under **Settings > After a capture** you can instead copy it to the clipboard straight away, do both, or only save it.
   A settings file that already stores a choice keeps it.
+- If a capture cannot start, be saved, or be copied, a small message in the bottom-right corner of the screen says so and why.
+  It stays until you press **Close**, does not take the keyboard focus, and is never in a capture.
+  A recording shows such a message on its own bar.
 - In the editor, the tools are in the rail on the left (hover one for its name and shortcut), the style panel is on the right, and Undo, Redo, Copy, and Export are in the top bar.
   Zoom is in the status bar at the bottom; in a narrow window its help text is shortened or hidden, and while cropping it shows how to apply or cancel.
   - The style panel shows the selected annotation's look: outline colour (or none) and width, fill on or off with its colour and opacity, text colour and size for text, callouts, and steps, and arrow heads (end, both, or none).

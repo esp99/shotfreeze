@@ -46,6 +46,7 @@ use crate::capture::DesktopRect;
 use crate::capture_options::show_without_focus;
 use crate::hotkey;
 use crate::library::CaptureSource;
+use crate::overlay::{self, CaptureLock};
 use crate::scroll_stitch::{FrameOutcome, ScrollStitcher};
 use image::RgbaImage;
 use serde::Serialize;
@@ -216,16 +217,15 @@ enum SessionEnd {
     LimitReached,
 }
 
-/// Starts a scrolling capture on a background thread. The caller holds the capture lock
-/// (`overlay::release_capture_lock` frees it), so no other capture starts meanwhile.
-pub fn start(app: &AppHandle, target: ScrollTarget) {
+/// Starts a scrolling capture on a background thread. It keeps the capture lock until it is
+/// over, so no other capture starts meanwhile.
+pub fn start(app: &AppHandle, target: ScrollTarget, lock: CaptureLock) {
     let app = app.clone();
     std::thread::spawn(move || {
         let state = app.state::<ScrollCaptureState>();
         state.request.store(UserRequest::Nothing as u8, Ordering::SeqCst);
         let escape_key = EscapeKey::take(&app);
-        let result = run_session(&app, &target);
-        match result {
+        match overlay::catch_crash(|| run_session(&app, &target)) {
             Ok(Some(image)) => {
                 publish(&app, Phase::Saving, image.width(), image.height());
                 let source = CaptureSource::Scrolling {
@@ -233,20 +233,22 @@ pub fn start(app: &AppHandle, target: ScrollTarget) {
                     x: target.region.x,
                     y: target.region.y,
                 };
-                crate::overlay::save_capture(&app, image, source);
+                if let Err(error) = overlay::catch_crash(|| overlay::save_capture(&app, image, source)) {
+                    overlay::report_failure(&app, overlay::not_saved(&error));
+                }
             }
             Ok(None) => {}
             Err(error) => {
-                crate::overlay::report_failure(&app, error.clone());
+                overlay::log_failure(&app, &error);
                 show_failure(&app, error);
             }
         }
         close_control_window(&app);
-        // Give Esc back before another capture may start. After a panic Rust drops the value
-        // by itself; this line only makes sure that it happens before the lock is released.
-        drop(escape_key);
         state.status.lock().unwrap().take();
-        crate::overlay::release_capture_lock(&app);
+        // Give Esc back before another capture may start. Should the code above crash after
+        // all, Rust still drops both values, so neither Esc nor the hotkey stays blocked.
+        drop(escape_key);
+        drop(lock);
     });
 }
 
@@ -709,6 +711,7 @@ fn grab(monitor: &xcap::Monitor, target: &ScrollTarget) -> Result<RgbaImage, Str
     if std::env::var_os("SNAPSHOT_MANAGER_SCROLL_TEST_FAIL").is_some() {
         return Err("Could not grab the screen: this is a test".to_string());
     }
+    overlay::crash_for_test("scroll");
     let region = target.region;
     let x = (region.x - target.monitor_bounds.x) as u32;
     let y = (region.y - target.monitor_bounds.y) as u32;
@@ -851,11 +854,11 @@ fn publish_status(app: &AppHandle, status: ScrollStatus) {
 }
 
 /// Shows why the capture failed until the user closes the message. The library window gets
-/// the message too (`report_failure`), but it is usually hidden.
+/// the message too (`log_failure`), but it is usually hidden.
 fn show_failure(app: &AppHandle, error: String) {
     if app.get_webview_window(CONTROL_WINDOW_LABEL).is_none() {
         // The bar itself could not open.
-        return crate::show_main_window(app);
+        return crate::notice::show(app, format!("Scrolling capture failed. {error}"));
     }
     let state = app.state::<ScrollCaptureState>();
     state.take_request();
