@@ -38,8 +38,7 @@ legend {
   cursor: pointer;
 }
 
-#types .description,
-#sound .description {
+#types .description {
   grid-column: 2;
 }
 
@@ -49,14 +48,18 @@ legend {
 }
 
 #sound {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  align-items: center;
-  column-gap: 8px;
+  display: flex;
+  gap: 22px;
   padding: 0 12px;
 }
 
-/* The switch only matters for a video; it keeps its place so nothing jumps. */
+#sound label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* The switches only matter for a video; they keep their place so nothing jumps. */
 #sound.unused {
   visibility: hidden;
 }

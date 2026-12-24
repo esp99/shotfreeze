@@ -17,9 +17,15 @@ let status: RecordStatus | null = null;
 let shownButtons: BarButton[] = [];
 
 function run(button: BarButton, element: HTMLButtonElement) {
-  if (button.action === 'soundOn' || button.action === 'soundOff') {
-    invoke('set_record_sound', { sound: button.action === 'soundOn' });
-    return;
+  switch (button.action) {
+    case 'soundOn':
+    case 'soundOff':
+      invoke('set_record_sound', { source: 'computer', on: button.action === 'soundOn' });
+      return;
+    case 'microphoneOn':
+    case 'microphoneOff':
+      invoke('set_record_sound', { source: 'microphone', on: button.action === 'microphoneOn' });
+      return;
   }
   // Cancel sits next to Stop and deletes the recording, so it asks once more.
   if (button.action === 'cancel' && status?.phase === 'recording' && !element.classList.contains('confirm')) {
@@ -50,7 +56,9 @@ function show(next: RecordStatus | null) {
   status = next;
   const content = barContent(next);
   message.textContent = content.text;
-  message.classList.toggle('two-lines', next.phase === 'message');
+  // A message or a note can be longer than one line.
+  message.classList.toggle('two-lines', next.phase === 'message' || (next.phase === 'recording' && next.note !== null));
+  message.classList.toggle('warning', content.warning ?? false);
   dot.hidden = !content.live;
   // Replacing a button while it is held down would lose the click, so the buttons stay
   // unless they really change.

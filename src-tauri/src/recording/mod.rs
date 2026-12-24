@@ -6,7 +6,8 @@
 //! 1. `screen.rs` delivers a picture whenever the screen changes.
 //! 2. `timing.rs` says when a frame is due, 30 times a second; the newest picture is
 //!    written then, again if nothing changed.
-//! 3. `sound.rs` delivers the system sound, if wanted, and `timing.rs` places it.
+//! 3. `sound.rs` delivers the computer's sound and the microphone, if wanted, and
+//!    `timing.rs` places and mixes them.
 //! 4. `encoder.rs` turns both into H.264 and AAC and writes the file in pieces, so that a
 //!    crash only loses the last seconds.
 //!
@@ -22,7 +23,7 @@ mod trim;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -39,10 +40,11 @@ use windows::Win32::System::Power::{
 use crate::capture::DesktopRect;
 use encoder::{Container, Encoder, PictureFormat};
 use screen::ScreenSource;
-use sound::{SystemSound, BYTES_PER_MOMENT};
+use sound::Listener;
+pub use sound::SoundSource;
 pub use timing::FRAMES_PER_SECOND;
 pub use trim::{export_range, FrameRange};
-use timing::{sound_position, FrameClock, SoundTrack, TICKS_PER_SECOND};
+use timing::{sound_position, FrameClock, SoundMixer, TICKS_PER_SECOND};
 
 /// How long to wait for the first picture of the screen.
 const FIRST_PICTURE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -55,7 +57,8 @@ pub struct RecordingOptions {
     pub region: DesktopRect,
     /// The MP4 file to write. An existing file is replaced.
     pub output: PathBuf,
-    pub system_sound: bool,
+    pub computer_sound: bool,
+    pub microphone: bool,
     pub show_cursor: bool,
     /// Off only for testing the fallback.
     pub allow_hardware_encoder: bool,
@@ -73,10 +76,48 @@ pub struct RecordingReport {
     pub late_frames: u64,
     /// Frames left out because the encoder could not keep up.
     pub dropped_frames: u64,
-    /// Why the sound stopped before the video did. The rest of the video is silent.
+    /// Why the computer's sound stopped before the video did.
     pub sound_problem: Option<String>,
+    /// Why the microphone could not be opened, or stopped before the video did.
+    pub microphone_problem: Option<String>,
     /// Why the recording ended before it was stopped. The file is still finished.
     pub ended_early: Option<String>,
+}
+
+/// How a source of sound is doing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SourceState {
+    /// Not wanted.
+    #[default]
+    Off,
+    On,
+    /// Its device disappeared during the recording.
+    Stopped,
+    /// It could not be opened at the start.
+    Missing,
+}
+
+/// The sound that is being recorded now.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SoundStatus {
+    pub computer: SourceState,
+    pub microphone: SourceState,
+}
+
+impl SoundStatus {
+    fn set(&mut self, source: SoundSource, state: SourceState) {
+        match source {
+            SoundSource::Computer => self.computer = state,
+            SoundSource::Microphone => self.microphone = state,
+        }
+    }
+
+    /// Whether the video has a sound track, even if every source has stopped since.
+    pub fn has_track(self) -> bool {
+        [self.computer, self.microphone].iter().any(|state| matches!(state, SourceState::On | SourceState::Stopped))
+    }
 }
 
 /// A running recording. Dropping it without `stop` also finishes the file.
@@ -84,6 +125,10 @@ pub struct Recording {
     started: Instant,
     /// Frame 0, for a preview of the recording.
     pub first_picture: RgbaImage,
+    /// Why the microphone could not be opened, if it could not.
+    pub microphone_problem: Option<String>,
+    /// Shared with the recording thread, which changes it when a device disappears.
+    sound: Arc<Mutex<SoundStatus>>,
     stop: Arc<AtomicBool>,
     // An Option so that `stop` can take the thread out and wait for it.
     thread: Option<JoinHandle<Result<RecordingReport, String>>>,
@@ -104,16 +149,21 @@ impl Recording {
                 keep_awake();
                 let mut session = Session::open(&options)?;
                 // The other side only hangs up if `start` itself is gone.
-                let _ = ready.send((session.started, session.first_picture.take()));
+                let _ = ready.send(Started {
+                    at: session.started,
+                    first_picture: session.first_picture.take(),
+                    microphone_problem: session.report.microphone_problem.clone(),
+                    sound: session.sound_status.clone(),
+                });
                 session.run(&thread_stop)
             })
             .map_err(|error| format!("Could not start the recording thread: {error}"))?;
         match when_ready.recv() {
-            Ok((started, first_picture)) => {
+            Ok(Started { at, first_picture, microphone_problem, sound }) => {
                 // Done here, because the recording thread must not miss a frame.
                 let mut first_picture: RgbaImage = first_picture.unwrap_or_default();
                 screen::swap_red_and_blue(&mut first_picture);
-                Ok(Self { started, first_picture, stop, thread: Some(thread) })
+                Ok(Self { started: at, first_picture, microphone_problem, sound, stop, thread: Some(thread) })
             }
             // The thread ended without a sign, so it holds the reason.
             Err(_) => match join(thread) {
@@ -126,6 +176,11 @@ impl Recording {
     /// How long the recording has been running.
     pub fn elapsed(&self) -> Duration {
         self.started.elapsed()
+    }
+
+    /// Which sound is being recorded at the moment.
+    pub fn sound(&self) -> SoundStatus {
+        *self.sound.lock().unwrap()
     }
 
     /// True when the recording ended by itself, for example because the monitor was
@@ -154,6 +209,21 @@ fn join(thread: JoinHandle<Result<RecordingReport, String>>) -> Result<Recording
     thread.join().unwrap_or_else(|_| Err("The recording stopped because of an internal error".into()))
 }
 
+/// What the recording thread hands over once it runs.
+struct Started {
+    at: Instant,
+    first_picture: Option<RgbaImage>,
+    microphone_problem: Option<String>,
+    sound: Arc<Mutex<SoundStatus>>,
+}
+
+/// One source in the recording. Its place in `Session::sources` is its number in the mixer.
+struct OpenSource {
+    source: SoundSource,
+    /// `None` after the device failed. The mixer then fills its part with silence.
+    listener: Option<Listener>,
+}
+
 /// Everything a running recording needs. Lives on the recording thread.
 struct Session {
     screen: ScreenSource,
@@ -164,9 +234,10 @@ struct Session {
     /// Frame 0 in main memory, until it is handed to `Recording`.
     first_picture: Option<RgbaImage>,
     encoder: Encoder,
-    /// `None` without sound, and after the sound device failed.
-    sound: Option<SystemSound>,
-    track: Option<SoundTrack>,
+    sources: Vec<OpenSource>,
+    /// `None` without sound.
+    mixer: Option<SoundMixer>,
+    sound_status: Arc<Mutex<SoundStatus>>,
     clock: FrameClock,
     started: Instant,
     /// `started` on the clock that Windows uses for sound.
@@ -179,11 +250,29 @@ impl Session {
         let (region, monitor, monitor_bounds) = find_area(options.region)?;
 
         let graphics = screen::open_graphics_device().map_err(explain("Could not open the graphics card"))?;
-        let sound = if options.system_sound {
-            Some(SystemSound::start().map_err(explain("Could not record the system sound"))?)
-        } else {
-            None
-        };
+        let mut sources = Vec::new();
+        let mut sound_status = SoundStatus::default();
+        let mut microphone_problem = None;
+        if options.computer_sound {
+            let listener =
+                Listener::start(SoundSource::Computer).map_err(explain("Could not record the computer's sound"))?;
+            sources.push(OpenSource { source: SoundSource::Computer, listener: Some(listener) });
+            sound_status.computer = SourceState::On;
+        }
+        if options.microphone {
+            // The screen is worth recording without the microphone, so this is no reason to stop.
+            match Listener::start(SoundSource::Microphone) {
+                Ok(listener) => {
+                    sources.push(OpenSource { source: SoundSource::Microphone, listener: Some(listener) });
+                    sound_status.microphone = SourceState::On;
+                }
+                Err(error) => {
+                    microphone_problem = Some(sound::microphone_problem(error));
+                    sound_status.microphone = SourceState::Missing;
+                }
+            }
+        }
+        let with_sound = !sources.is_empty();
         let start_screen = || {
             let screen =
                 ScreenSource::start(graphics.clone(), monitor, monitor_bounds, region, options.show_cursor)
@@ -192,7 +281,7 @@ impl Session {
             Ok((screen, picture))
         };
         let (encoder, screen, picture) =
-            start_encoder(&graphics.0, options, region, start_screen).inspect_err(|_| remove_failed_file(&options.output))?;
+            start_encoder(&graphics.0, options, region, with_sound, start_screen).inspect_err(|_| remove_failed_file(&options.output))?;
 
         let (started, started_ticks) = (Instant::now(), clock_ticks());
         let mut clock = FrameClock::default();
@@ -203,6 +292,7 @@ impl Session {
             late_frames: 0,
             dropped_frames: 0,
             sound_problem: None,
+            microphone_problem,
             ended_early: None,
         };
         // Without a preview the recording is still good, so a failure is only logged.
@@ -210,7 +300,7 @@ impl Session {
             .read_picture(&picture)
             .inspect_err(|error| eprintln!("Could not read the first picture: {error}"))
             .ok();
-        let track = options.system_sound.then(SoundTrack::default);
+        let mixer = with_sound.then(|| SoundMixer::new(sources.len()));
         Ok(Self {
             screen,
             monitor,
@@ -218,8 +308,9 @@ impl Session {
             picture,
             first_picture,
             encoder,
-            sound,
-            track,
+            sources,
+            mixer,
+            sound_status: Arc::new(Mutex::new(sound_status)),
             clock,
             started,
             started_ticks,
@@ -237,11 +328,11 @@ impl Session {
         }
 
         let length = self.clock.length_ticks();
-        if let Some(track) = &mut self.track {
-            let position = track.position();
-            let silence = track.fill_to(sound_position(length));
+        if let Some(mixer) = &mut self.mixer {
+            mixer.fill_to(sound_position(length));
+            let (sound, position) = mixer.take();
             // A failure here only leaves the sound a moment shorter than the picture.
-            let _ = self.encoder.write_sound(&silent_bytes(silence), position);
+            let _ = self.encoder.write_sound(&sound, position);
         }
         // When writing failed, for example on a full disk, finishing usually fails too. The
         // first problem is then the one that explains it.
@@ -275,28 +366,31 @@ impl Session {
     }
 
     fn write_new_sound(&mut self) -> windows::core::Result<()> {
-        let Some(track) = &mut self.track else { return Ok(()) };
-        let packets = match self.sound.as_ref().map(SystemSound::read) {
-            Some(Ok(packets)) => packets,
-            Some(Err(error)) => {
-                // For example the headphones were unplugged. The video goes on in silence.
-                self.report.sound_problem = Some(explain("The sound device stopped")(error));
-                self.sound = None;
-                Vec::new()
+        let Some(mixer) = &mut self.mixer else { return Ok(()) };
+        for (number, OpenSource { source, listener }) in self.sources.iter_mut().enumerate() {
+            let packets = match listener.as_ref().map(Listener::read) {
+                Some(Ok(packets)) => packets,
+                Some(Err(error)) => {
+                    // For example the headphones were unplugged. The video goes on without it.
+                    *listener = None;
+                    self.sound_status.lock().unwrap().set(*source, SourceState::Stopped);
+                    let reason = Some(sound::stop_reason(*source, error));
+                    match source {
+                        SoundSource::Computer => self.report.sound_problem = reason,
+                        SoundSource::Microphone => self.report.microphone_problem = reason,
+                    }
+                    continue;
+                }
+                None => continue,
+            };
+            for packet in packets {
+                let start = packet.played_at.map(|ticks| sound_position(ticks - self.started_ticks));
+                mixer.add(number, start, &packet.bytes);
             }
-            None => Vec::new(),
-        };
-        for packet in packets {
-            let start = packet.played_at.map(|ticks| sound_position(ticks - self.started_ticks));
-            let position = track.position();
-            let placement = track.place(start, (packet.bytes.len() / BYTES_PER_MOMENT) as u64);
-            let mut bytes = silent_bytes(placement.silence);
-            bytes.extend_from_slice(&packet.bytes[placement.skip as usize * BYTES_PER_MOMENT..]);
-            self.encoder.write_sound(&bytes, position)?;
         }
-        let position = track.position();
-        let silence = track.fill_quiet(sound_position(clock_ticks() - self.started_ticks));
-        self.encoder.write_sound(&silent_bytes(silence), position)
+        mixer.fill_quiet(sound_position(clock_ticks() - self.started_ticks));
+        let (sound, position) = mixer.take();
+        self.encoder.write_sound(&sound, position)
     }
 }
 
@@ -330,13 +424,14 @@ fn start_encoder(
     device: &ID3D11Device,
     options: &RecordingOptions,
     region: DesktopRect,
+    with_sound: bool,
     start_screen: impl Fn() -> Result<(ScreenSource, ID3D11Texture2D), String>,
 ) -> Result<(Encoder, ScreenSource, ID3D11Texture2D), String> {
     let attempt = |hardware: bool| {
         let failed = explain("Could not start the video encoder");
         let size = (region.width, region.height);
         let encoder =
-            Encoder::create(device, &options.output, size, PictureFormat::Screen, Container::Fragmented, options.system_sound, hardware)
+            Encoder::create(device, &options.output, size, PictureFormat::Screen, Container::Fragmented, with_sound, hardware)
                 .map_err(&failed)?;
         if let Some(start_at) = options.start_at {
             std::thread::sleep(start_at.saturating_duration_since(Instant::now()));
@@ -364,10 +459,6 @@ fn first_picture(screen: &ScreenSource) -> Result<ID3D11Texture2D, String> {
         std::thread::sleep(Duration::from_millis(5));
     }
     Err("Windows did not deliver a picture of the screen".into())
-}
-
-fn silent_bytes(moments: u64) -> Vec<u8> {
-    vec![0; moments as usize * BYTES_PER_MOMENT]
 }
 
 /// Deletes the unusable file of an encoder that did not start.

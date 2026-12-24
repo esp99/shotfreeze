@@ -1,29 +1,41 @@
-//! Listens to the system sound: whatever the default speakers play ("WASAPI loopback").
+//! Listens to the computer's sound, which is whatever the default speakers play ("WASAPI
+//! loopback"), or to the default microphone.
 
 use windows::core::Result;
+use windows::Win32::Foundation::{E_ACCESSDENIED, ERROR_NOT_FOUND};
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
 
-use super::timing::{SOUND_RATE, TICKS_PER_SECOND};
+use super::timing::{BYTES_PER_MOMENT, SOUND_RATE, TICKS_PER_SECOND};
 
-/// 16-bit stereo: 4 bytes for one moment of sound.
-pub const BYTES_PER_MOMENT: usize = 4;
+/// What can be recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SoundSource {
+    Computer,
+    Microphone,
+}
 
 /// A piece of sound as Windows delivers it, usually 10 ms.
 pub struct SoundPacket {
-    /// When it was played, on the clock of `clock_ticks` in `mod.rs`, if Windows knows.
+    /// When it was played or heard, on the clock of `clock_ticks` in `mod.rs`, if Windows knows.
     pub played_at: Option<i64>,
     pub bytes: Vec<u8>,
 }
 
-pub struct SystemSound {
+/// A source that is being listened to.
+pub struct Listener {
     client: IAudioClient,
     capture: IAudioCaptureClient,
 }
 
-impl SystemSound {
+impl Listener {
     /// Starts listening. COM must be initialised on this thread.
-    pub fn start() -> Result<Self> {
+    pub fn start(source: SoundSource) -> Result<Self> {
+        let (direction, loopback) = match source {
+            SoundSource::Computer => (eRender, AUDCLNT_STREAMFLAGS_LOOPBACK),
+            SoundSource::Microphone => (eCapture, 0),
+        };
         let format = WAVEFORMATEX {
             wFormatTag: WAVE_FORMAT_PCM as u16,
             nChannels: 2,
@@ -33,15 +45,20 @@ impl SystemSound {
             wBitsPerSample: 16,
             cbSize: 0,
         };
+        // Test aid: SNAPSHOT_MANAGER_TEST_NO_MICROPHONE=1 acts as if there is no microphone.
+        if source == SoundSource::Microphone && std::env::var_os("SNAPSHOT_MANAGER_TEST_NO_MICROPHONE").is_some() {
+            return Err(ERROR_NOT_FOUND.to_hresult().into());
+        }
         // SAFETY: plain COM calls; every pointer passed in outlives its call.
         unsafe {
             let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-            let speakers = devices.GetDefaultAudioEndpoint(eRender, eConsole)?;
-            let client: IAudioClient = speakers.Activate(CLSCTX_ALL, None)?;
-            // AUTOCONVERTPCM lets Windows convert the speakers' own format to ours.
+            let device = devices.GetDefaultAudioEndpoint(direction, eConsole)?;
+            let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
+            // AUTOCONVERTPCM lets Windows convert the device's own format to ours. Most
+            // microphones, for example, deliver one channel instead of two.
             client.Initialize(
                 AUDCLNT_SHAREMODE_SHARED,
-                AUDCLNT_STREAMFLAGS_LOOPBACK
+                loopback
                     | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
                     | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
                 TICKS_PER_SECOND, // Windows keeps up to one second for us.
@@ -79,7 +96,31 @@ impl SystemSound {
     }
 }
 
-impl Drop for SystemSound {
+/// Why a microphone could not be opened, in words where the reason is a usual one.
+pub fn microphone_problem(error: windows::core::Error) -> String {
+    match error.code() {
+        code if code == ERROR_NOT_FOUND.to_hresult() => "No microphone was found.".into(),
+        E_ACCESSDENIED => {
+            "Windows does not let apps use the microphone (Settings > Privacy & security > Microphone).".into()
+        }
+        AUDCLNT_E_DEVICE_IN_USE => "Another app is using the microphone.".into(),
+        _ => format!("The microphone could not be opened: {error}"),
+    }
+}
+
+/// Why a source stopped during a recording, in words.
+pub fn stop_reason(source: SoundSource, error: windows::core::Error) -> String {
+    let device = match source {
+        SoundSource::Computer => "sound device",
+        SoundSource::Microphone => "microphone",
+    };
+    match error.code() {
+        AUDCLNT_E_DEVICE_INVALIDATED => format!("The {device} was disconnected or switched off."),
+        _ => format!("The {device} stopped: {error}"),
+    }
+}
+
+impl Drop for Listener {
     fn drop(&mut self) {
         // SAFETY: stopping a started client is always allowed.
         let _ = unsafe { self.client.Stop() };

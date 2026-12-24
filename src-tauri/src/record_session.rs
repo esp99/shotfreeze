@@ -17,7 +17,7 @@ use crate::capture::DesktopRect;
 use crate::capture_options::show_without_focus;
 use crate::library::{CaptureLibrary, CaptureSource};
 use crate::overlay::{self, CaptureLock, OverlayStart};
-use crate::recording::{self, Recording, RecordingOptions, RecordingReport};
+use crate::recording::{self, Recording, RecordingOptions, RecordingReport, SoundSource, SoundStatus};
 use crate::AppState;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -63,8 +63,8 @@ enum Request {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "phase", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum RecordStatus {
-    Countdown { seconds_left: u64, sound: bool, sound_locked: bool },
-    Recording { seconds: u64, sound: bool, note: Option<String> },
+    Countdown { seconds_left: u64, sound: bool, microphone: bool, sound_locked: bool },
+    Recording { seconds: u64, sound: SoundStatus, note: Option<String> },
     Saving,
     /// Something the user should know, after the recording ended.
     Message { text: String },
@@ -111,8 +111,7 @@ pub fn stop_with_hotkey(app: &AppHandle) -> bool {
 pub fn refuse_while_recording(app: &AppHandle) -> bool {
     let running = is_running(app);
     if running {
-        let note = "Stop the recording first to capture something else".to_string();
-        *app.state::<RecordState>().note.lock().unwrap() = Some((note, Instant::now()));
+        show_note(app, "Stop the recording first to capture something else".to_string());
     }
     running
 }
@@ -190,18 +189,19 @@ fn run_session(app: &AppHandle, target: &RecordTarget) -> Result<Option<String>,
     if !count_down(app, starts_at) {
         return Ok(None);
     }
-    let sound = records_sound(app);
+    let (computer_sound, microphone) = wanted_sound(app);
     publish(app, countdown_status(app, starts_at, true));
 
     let library = &app.state::<AppState>().library;
-    let metadata = library.begin_recording(size, target.source.clone(), sound)?;
+    let metadata = library.begin_recording(size, target.source.clone(), computer_sound || microphone)?;
     let id = &metadata.id;
     let _entry = RunningEntry { library, id };
     let started = library.original_path(id).and_then(|output| {
         Recording::start(RecordingOptions {
             region: target.region,
             output,
-            system_sound: sound,
+            computer_sound,
+            microphone,
             show_cursor: true,
             allow_hardware_encoder: true,
             start_at: Some(starts_at),
@@ -218,16 +218,22 @@ fn run_session(app: &AppHandle, target: &RecordTarget) -> Result<Option<String>,
         eprintln!("{error}");
     }
 
-    if wait_for_the_end(app, &recording, sound) == Request::Cancel {
+    if let Some(reason) = &recording.microphone_problem {
+        eprintln!("Recording without the microphone. {reason}");
+        show_note(app, format!("Recording without microphone. {reason}"));
+    }
+
+    if wait_for_the_end(app, &recording) == Request::Cancel {
         // The file has to be closed before it can be deleted.
         let _ = recording.stop();
         library.discard_recording(id)?;
         return Ok(None);
     }
     publish(app, RecordStatus::Saving);
+    let has_sound = recording.sound().has_track();
     let message = match recording.stop() {
         Ok(report) => {
-            library.finish_recording(id, report.duration)?;
+            library.finish_recording(id, report.duration, has_sound)?;
             eprintln!(
                 "Recorded {:.1} s; hardware encoder: {}; frames late: {}, dropped: {}",
                 report.duration.as_secs_f64(),
@@ -240,6 +246,9 @@ fn run_session(app: &AppHandle, target: &RecordTarget) -> Result<Option<String>,
             }
             if let Some(reason) = &report.sound_problem {
                 eprintln!("The recording lost its sound. {reason}");
+            }
+            if let Some(reason) = &report.microphone_problem {
+                eprintln!("The recording has no microphone, or lost it. {reason}");
             }
             message_about(&report)
         }
@@ -273,11 +282,12 @@ fn count_down(app: &AppHandle, starts_at: Instant) -> bool {
 fn countdown_status(app: &AppHandle, starts_at: Instant, sound_locked: bool) -> RecordStatus {
     let left = starts_at.saturating_duration_since(Instant::now());
     // Rounded up, so it shows 3, 2, 1 and the recording starts when 1 runs out.
-    RecordStatus::Countdown { seconds_left: left.as_secs_f64().ceil() as u64, sound: records_sound(app), sound_locked }
+    let (sound, microphone) = wanted_sound(app);
+    RecordStatus::Countdown { seconds_left: left.as_secs_f64().ceil() as u64, sound, microphone, sound_locked }
 }
 
 /// Shows the elapsed time until the user ends the recording or it ends by itself.
-fn wait_for_the_end(app: &AppHandle, recording: &Recording, sound: bool) -> Request {
+fn wait_for_the_end(app: &AppHandle, recording: &Recording) -> Request {
     overlay::crash_for_test("record");
     loop {
         match take_request(app) {
@@ -285,9 +295,15 @@ fn wait_for_the_end(app: &AppHandle, recording: &Recording, sound: bool) -> Requ
             _ if recording.has_ended() => return Request::Stop,
             _ => {}
         }
-        publish(app, RecordStatus::Recording { seconds: recording.elapsed().as_secs(), sound, note: current_note(app) });
+        let (seconds, sound) = (recording.elapsed().as_secs(), recording.sound());
+        publish(app, RecordStatus::Recording { seconds, sound, note: current_note(app) });
         std::thread::sleep(TICK);
     }
+}
+
+/// Shows `note` on the bar for a moment, in place of the time.
+fn show_note(app: &AppHandle, note: String) {
+    *app.state::<RecordState>().note.lock().unwrap() = Some((note, Instant::now()));
 }
 
 fn current_note(app: &AppHandle) -> Option<String> {
@@ -302,8 +318,17 @@ fn message_about(report: &RecordingReport) -> Option<String> {
     if let Some(reason) = &report.ended_early {
         return Some(format!("Recording saved, but it ended early. {reason}"));
     }
-    if let Some(reason) = &report.sound_problem {
-        return Some(format!("Recording saved, but the sound is missing from some point on. {reason}"));
+    match (&report.sound_problem, &report.microphone_problem) {
+        (Some(sound), Some(microphone)) => {
+            return Some(format!("Recording saved, but sound and microphone are missing or stopped. {sound} {microphone}"));
+        }
+        (Some(reason), None) => {
+            return Some(format!("Recording saved, but the sound is missing from some point on. {reason}"));
+        }
+        (None, Some(reason)) => {
+            return Some(format!("Recording saved, but the microphone is missing or stopped. {reason}"));
+        }
+        (None, None) => {}
     }
     let frames = report.duration.as_secs_f64() * recording::FRAMES_PER_SECOND as f64;
     // One frame in twenty is where a video starts to look jerky.
@@ -336,8 +361,10 @@ fn publish(app: &AppHandle, status: RecordStatus) {
     }
 }
 
-fn records_sound(app: &AppHandle) -> bool {
-    app.state::<AppState>().settings.lock().unwrap().capture_options.record_sound
+/// Whether to record the computer's sound, and whether to record the microphone.
+fn wanted_sound(app: &AppHandle) -> (bool, bool) {
+    let options = app.state::<AppState>().settings.lock().unwrap().capture_options;
+    (options.record_sound, options.record_microphone)
 }
 
 // ---- Windows ----
@@ -460,12 +487,15 @@ pub fn record_request(app: AppHandle, action: String) {
     send(&app, request);
 }
 
-/// Switches the system sound on or off for this and later recordings.
+/// Switches the computer's sound or the microphone on or off for this and later recordings.
 #[tauri::command]
-pub fn set_record_sound(app: AppHandle, sound: bool) -> Result<(), String> {
+pub fn set_record_sound(app: AppHandle, source: SoundSource, on: bool) -> Result<(), String> {
     let state = app.state::<AppState>();
     let mut settings = state.settings.lock().unwrap();
-    settings.capture_options.record_sound = sound;
+    match source {
+        SoundSource::Computer => settings.capture_options.record_sound = on,
+        SoundSource::Microphone => settings.capture_options.record_microphone = on,
+    }
     state.settings_file.save(&settings)
 }
 
@@ -512,6 +542,7 @@ mod tests {
             late_frames: 0,
             dropped_frames: 0,
             sound_problem: None,
+            microphone_problem: None,
             ended_early: None,
         }
     }
@@ -524,12 +555,19 @@ mod tests {
         assert!(jerky.contains("pictures are missing"));
         let unplugged = RecordingReport { ended_early: Some("The monitor was disconnected".into()), ..report() };
         assert!(message_about(&unplugged).unwrap().contains("disconnected"));
+        let no_microphone = RecordingReport { microphone_problem: Some("No microphone was found.".into()), ..report() };
+        assert!(message_about(&no_microphone).unwrap().contains("No microphone was found"));
+        let nothing_left = RecordingReport { sound_problem: Some("Speakers gone".into()), ..no_microphone };
+        assert!(message_about(&nothing_left).unwrap().contains("Speakers gone No microphone"));
     }
 
     #[test]
     fn the_status_reaches_the_page_in_its_own_spelling() {
-        let status = RecordStatus::Countdown { seconds_left: 3, sound: false, sound_locked: false };
+        let status = RecordStatus::Countdown { seconds_left: 3, sound: false, microphone: true, sound_locked: false };
         let json = serde_json::to_string(&status).unwrap();
-        assert_eq!(json, r#"{"phase":"countdown","secondsLeft":3,"sound":false,"soundLocked":false}"#);
+        assert_eq!(json, r#"{"phase":"countdown","secondsLeft":3,"sound":false,"microphone":true,"soundLocked":false}"#);
+        let sound = SoundStatus { microphone: recording::SourceState::Missing, ..SoundStatus::default() };
+        let json = serde_json::to_string(&RecordStatus::Recording { seconds: 1, sound, note: None }).unwrap();
+        assert!(json.contains(r#""sound":{"computer":"off","microphone":"missing"}"#), "{json}");
     }
 }

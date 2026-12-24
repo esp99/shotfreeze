@@ -76,6 +76,7 @@ export type BarAction =
   | 'monitor'
   | 'allMonitors'
   | 'sound'
+  | 'microphone'
   | 'delay'
   | 'close';
 
@@ -87,8 +88,14 @@ export interface BarItem {
   title?: string;
 }
 
+/** What a video records besides the picture. */
+export interface RecordedSound {
+  computer: boolean;
+  microphone: boolean;
+}
+
 /** What every button of the bar shows for a choice. */
-export function barItems(choice: CaptureChoice, sound: boolean): Record<BarAction, BarItem> {
+export function barItems(choice: CaptureChoice, sound: RecordedSound): Record<BarAction, BarItem> {
   const { video, pick } = choice;
   return {
     screenshot: { visible: true, pressed: !video },
@@ -98,7 +105,8 @@ export function barItems(choice: CaptureChoice, sound: boolean): Record<BarActio
     scrolling: { visible: !video, pressed: pick === 'scrolling' },
     monitor: { visible: true, title: video ? 'Record this whole monitor now (F)' : 'Capture this whole monitor now (F)' },
     allMonitors: { visible: !video },
-    sound: { visible: video, pressed: sound },
+    sound: { visible: video, pressed: sound.computer },
+    microphone: { visible: video, pressed: sound.microphone },
     delay: { visible: true },
     close: { visible: true },
   };

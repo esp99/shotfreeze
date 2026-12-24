@@ -12,16 +12,17 @@ import {
   type OverlayStart,
 } from './bar.ts';
 
+const silent = { computer: false, microphone: false };
 const printScreen = choiceFromStart('any');
 const visible = (choice: Parameters<typeof barItems>[0]) =>
-  Object.entries(barItems(choice, false)).filter(([, item]) => item.visible).map(([action]) => action);
+  Object.entries(barItems(choice, silent)).filter(([, item]) => item.visible).map(([action]) => action);
 
 test('Print Screen starts as a screenshot of an area', () => {
-  const items = barItems(printScreen, false);
+  const items = barItems(printScreen, silent);
   assert.equal(items.screenshot.pressed, true);
   assert.equal(items.any.pressed, true);
   assert.equal(items.video.pressed, false);
-  assert.ok(!visible(printScreen).includes('sound'));
+  assert.ok(!visible(printScreen).includes('sound') && !visible(printScreen).includes('microphone'));
 });
 
 test('a delay opens the overlay again with the same choice', () => {
@@ -30,11 +31,12 @@ test('a delay opens the overlay again with the same choice', () => {
   }
 });
 
-test('video offers no scrolling or all monitors, but the sound switch', () => {
+test('video offers no scrolling or all monitors, but the sound switches', () => {
   const shown = visible(withVideo(printScreen, true));
   assert.ok(!shown.includes('scrolling') && !shown.includes('allMonitors'));
-  assert.ok(shown.includes('sound') && shown.includes('window') && shown.includes('monitor'));
-  assert.equal(barItems(withVideo(printScreen, true), true).sound.pressed, true);
+  assert.ok(shown.includes('sound') && shown.includes('microphone') && shown.includes('window') && shown.includes('monitor'));
+  const items = barItems(withVideo(printScreen, true), { computer: false, microphone: true });
+  assert.deepEqual([items.sound.pressed, items.microphone.pressed], [false, true]);
 });
 
 test('switching to video and back keeps Window, and leaves scrolling', () => {

@@ -19,6 +19,10 @@
   font-variant-numeric: tabular-nums;
 }
 
+#message.warning {
+  color: #ffc53d;
+}
+
 button {
   white-space: nowrap;
 }

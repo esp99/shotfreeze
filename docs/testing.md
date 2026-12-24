@@ -32,6 +32,7 @@ Then:
 
 - `SNAPSHOT_MANAGER_TEST_CRASH=<place>` crashes the code once at that place: `freeze`, `overlay`, `full-screen`, `save`, `scroll`, or `record`.
 - `SNAPSHOT_MANAGER_SCROLL_TEST_FAIL=1` acts as if the screen cannot be read, and `SNAPSHOT_MANAGER_SCROLL_TEST_NO_WHEEL=1` as if the window does not scroll.
+- `SNAPSHOT_MANAGER_TEST_NO_MICROPHONE=1` acts as if there is no microphone.
 - A library that cannot be written to: `icacls <folder> /deny "<user>:(OI)(CI)(WD,AD)"`, and `/remove:d "<user>"` afterwards.
 - With **Copy** as the after-capture action a test capture replaces the owner's clipboard. Choose **Only save** (`set_after_capture` with `save`) first.
 

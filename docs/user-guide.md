@@ -8,7 +8,7 @@
   Closing the main window keeps the app running in the tray.
 - The default capture hotkey is **Print Screen**. You can change it under **Settings** in the main window, for example to `Ctrl+Shift+S`.
 - **Capture options…** (in the tray menu, and next to **New capture** in the main window) opens a small panel for choosing what to capture and when:
-  - **Region** (drag an area or click a window, as with the hotkey), **Window** (click a window; dragging does not draw an area), **Full screen** (the monitor under the pointer when the capture happens, without the overlay), **All monitors** (one image, without the overlay), **Scrolling** (the overlay starts in scrolling capture mode, as after S), or **Video** (see below; **Include computer sound** adds what the speakers play).
+  - **Region** (drag an area or click a window, as with the hotkey), **Window** (click a window; dragging does not draw an area), **Full screen** (the monitor under the pointer when the capture happens, without the overlay), **All monitors** (one image, without the overlay), **Scrolling** (the overlay starts in scrolling capture mode, as after S), or **Video** (see below; **Computer sound** adds what the speakers play, **Microphone** your voice).
   - **Delay**: none, 3, 5, or 10 seconds.
     During a delay a small countdown appears in the bottom-left corner of the monitor the panel was on.
     It does not take the keyboard focus, so you can open a menu or hover a tooltip meanwhile, and it never appears in the capture.
@@ -18,7 +18,7 @@
   - The hotkey and **New capture** always start an immediate region capture. Pressed during a countdown, they cancel the countdown and capture at once.
 - In the capture overlay:
   - The **capture bar** at the top of every monitor changes what is captured, on the same frozen screen. Print Screen always starts with **Screenshot** and **Area**.
-    - **Screenshot** or **Video** (**V** switches). For a video, the bar has no Scrolling and All monitors, and a **Computer sound** switch instead (see **Record video…** below).
+    - **Screenshot** or **Video** (**V** switches). For a video, the bar has no Scrolling and All monitors, and switches for **Computer sound** and **Microphone** instead (see **Record video…** below).
     - **Area** (drag an area or click a window), **Window** (click a window; dragging does not draw an area), or **Scrolling** (as after **S**).
     - **Full screen** and **All monitors** capture at once, like **F** and **A**; for a video, Full screen starts recording that monitor.
     - **Delay** closes the overlay, counts down 3, 5, or 10 seconds, and freezes the screen again with the same choice, for example to open a menu first. It is not remembered.
@@ -73,14 +73,18 @@
     The recorded area stays where it is when the window moves.
     It must be at least 48 by 48 pixels.
   - A bar next to the area counts down three seconds.
-    Meanwhile **Sound** switches including the computer's sound (what the speakers play) on or off (off at first; the last choice is remembered, also from the capture bar and Capture options) and **Cancel** calls it off.
-    The microphone is not recorded.
+    Meanwhile **Sound** switches the computer's sound (what the speakers play) on or off, **Mic** does the same for the microphone, and **Cancel** calls the recording off.
+    Both are off at first; the last choice is remembered, also from the capture bar and Capture options.
+  - With both on, they are mixed into one sound track. Use headphones then, or the microphone records the speakers as well.
+    The microphone is the one chosen as the default input in Windows. Using the microphone of a Bluetooth headset can lower the sound quality of its headphones while recording.
+    If there is no microphone, another app keeps it to itself, or Windows does not allow its use, the bar says so and the recording goes on without it.
   - A red outline marks the area while it is recorded. The outline and the bar never appear in the video; the pointer does. Drag the bar by its text if it is in the way.
   - **Stop**, the capture hotkey, or **Esc** after clicking the bar ends the recording, saves it to the library, and opens it.
     **Cancel**, clicked twice, deletes it.
     **Quit** in the tray menu saves a running recording first.
   - No other capture can start meanwhile; the bar says so. The screen and the computer do not go to sleep while recording.
-  - If the recording ends early (the monitor is disconnected or changes its resolution, or the disk is full), or the sound device disappears, what was recorded is kept and the bar says what happened.
+  - If the recording ends early (the monitor is disconnected or changes its resolution, or the disk is full), or the sound device or the microphone disappears, what was recorded is kept and the bar says what happened.
+    When only the sound disappears, the recording goes on and the bar says at once that the sound has stopped.
   - Videos 577 to 719 lines high recorded before 2026-12-24 play with wrong colours; newer ones are right.
     After a crash or power cut, the recording is in the library up to about the last second.
 - After every capture, the image is saved to the library and then, by default, opened in the editor, where you can annotate it or press **Copy** to put it on the clipboard.
@@ -170,5 +174,5 @@ The folders and the `SNAPSHOT_MANAGER_` settings keep the app's earlier name, Sn
 - Recordings: the same kind of folder with `recording.mp4` (H.264 at 30 pictures per second, AAC sound if chosen; never modified), `metadata.json` (also `kind`, `durationMs`, `hasSound`), `thumbnail.png` (the first picture), and `trim.json` (the kept pictures from `start` up to `end`, only when cut).
   A full-HD monitor takes up to about 1 MB per second, much less when little moves.
 - To run against a different library folder, for example a test library under `.operator\`, set `SNAPSHOT_MANAGER_LIBRARY` to that folder before starting the app.
-- Settings: `%APPDATA%\local.snapshotmanager.desktop\settings.json` (capture hotkey, the after-capture action, the last capture type, delay, and sound choice in `captureOptions`, each editor tool's last style in `toolStyles`, and the saved `quickStyles`; `editorStyle` is the older shared style that tools without their own start from).
+- Settings: `%APPDATA%\local.snapshotmanager.desktop\settings.json` (capture hotkey, the after-capture action, the last capture type, delay, and sound and microphone choices in `captureOptions`, each editor tool's last style in `toolStyles`, and the saved `quickStyles`; `editorStyle` is the older shared style that tools without their own start from).
   `SNAPSHOT_MANAGER_LIBRARY` does not move it.

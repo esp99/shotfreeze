@@ -155,8 +155,10 @@ pub struct OverlayFrame {
     /// Each overlay gets all of them, so a window spanning two monitors lights up on both.
     windows: Vec<ScreenWindow>,
     start: OverlayStart,
-    /// Whether videos are recorded with the computer's sound, for the switch in the bar.
+    /// Whether videos are recorded with the computer's sound and the microphone, for the
+    /// switches in the bar.
     record_sound: bool,
+    record_microphone: bool,
     /// Every monitor in desktop pixels.
     monitors: Vec<DesktopRect>,
 }
@@ -378,7 +380,7 @@ pub fn frame_pixels(app: &AppHandle, session_id: u64, index: usize) -> Option<Ve
 #[tauri::command]
 pub fn overlay_session(window: WebviewWindow) -> Option<OverlayFrame> {
     let index = overlay_index(window.label())?;
-    let record_sound = window.state::<AppState>().settings.lock().unwrap().capture_options.record_sound;
+    let options = window.state::<AppState>().settings.lock().unwrap().capture_options;
     let session = window.state::<OverlayState>().inner().session.lock().unwrap();
     let session = session.as_ref()?;
     let monitor = session.monitors.get(index)?;
@@ -393,7 +395,8 @@ pub fn overlay_session(window: WebviewWindow) -> Option<OverlayFrame> {
         frame_url: crate::protocol::url(&format!("frame/{}/{index}", session.id)),
         windows: session.windows.clone(),
         start: session.start,
-        record_sound,
+        record_sound: options.record_sound,
+        record_microphone: options.record_microphone,
         monitors: session.monitors.iter().map(FrozenMonitor::bounds).collect(),
     })
 }

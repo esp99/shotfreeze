@@ -216,11 +216,15 @@ impl CaptureLibrary {
             .map_err(|e| format!("Could not save thumbnail: {e}"))
     }
 
-    /// Completes the running recording, which then appears in the library.
-    pub fn finish_recording(&self, id: &str, duration: Duration) -> Result<CaptureMetadata, String> {
+    /// Completes the running recording, which then appears in the library. `has_sound` tells
+    /// whether it got the sound it was started with: a microphone can turn out to be missing.
+    pub fn finish_recording(&self, id: &str, duration: Duration, has_sound: bool) -> Result<CaptureMetadata, String> {
         // Listed even if the duration cannot be written: the video itself is complete.
         self.forget_running_recording(id);
-        self.set_recording_duration(id, duration)
+        self.change_recording(id, |metadata| {
+            metadata.duration_ms = Some(duration.as_millis() as u64);
+            metadata.has_sound = has_sound;
+        })
     }
 
     /// The part of a recording to play and export, or `None` for all of it.
@@ -266,12 +270,16 @@ impl CaptureLibrary {
 
     /// Writes a recording's duration into its metadata.
     pub fn set_recording_duration(&self, id: &str, duration: Duration) -> Result<CaptureMetadata, String> {
+        self.change_recording(id, |metadata| metadata.duration_ms = Some(duration.as_millis() as u64))
+    }
+
+    fn change_recording(&self, id: &str, change: impl FnOnce(&mut CaptureMetadata)) -> Result<CaptureMetadata, String> {
         let dir = self.capture_dir(id)?;
         let mut metadata = read_metadata(&dir)?;
         if metadata.kind != CaptureKind::Recording {
             return Err(format!("Capture {id} is not a recording"));
         }
-        metadata.duration_ms = Some(duration.as_millis() as u64);
+        change(&mut metadata);
         write_metadata(&dir, &metadata)?;
         Ok(metadata)
     }
@@ -548,7 +556,7 @@ mod tests {
         assert_eq!(library.list_captures().unwrap(), vec![image.clone()], "a running recording is not listed");
         assert!(library.begin_recording((640, 480), monitor_source(), true).is_err(), "only one at a time");
 
-        let finished = library.finish_recording(&started.id, Duration::from_millis(2500)).unwrap();
+        let finished = library.finish_recording(&started.id, Duration::from_millis(2500), true).unwrap();
         assert_eq!((finished.kind, finished.duration_ms, finished.has_sound), (CaptureKind::Recording, Some(2500), true));
         assert_eq!(library.list_captures().unwrap(), vec![finished, image]);
         assert!(!library.thumbnail_png(&started.id).unwrap().is_empty());

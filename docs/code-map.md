@@ -15,7 +15,7 @@
 - `src-tauri/src/scroll_stitch.rs` stitches the frames of a scrolling capture into one tall image (`ScrollStitcher`): finds how far the content moved between frames, keeps fixed headers and footers once, reports the end of the content, and says when a frame lies above the last one or fits nowhere.
   It refuses doubtful matches, because in a list of numbered files every row looks alike.
   Pure pixel logic with unit tests on made-up frames.
-- `src-tauri/src/recording/` is the video recording engine, without any UI. `mod.rs` holds `Recording::start` and `stop` and the recording thread; `screen.rs` captures pictures of part of a monitor (Windows Graphics Capture), `sound.rs` the system sound, `encoder.rs` writes the MP4 (Media Foundation), `timing.rs` decides when frames are due and where sound belongs (pure logic with tests), and `trim.rs` exports a part of a recording.
+- `src-tauri/src/recording/` is the video recording engine, without any UI. `mod.rs` holds `Recording::start` and `stop` and the recording thread; `screen.rs` captures pictures of part of a monitor (Windows Graphics Capture), `sound.rs` listens to the computer's sound and the microphone, `encoder.rs` writes the MP4 (Media Foundation), `timing.rs` decides when frames are due and where sound belongs, and mixes the two sources (pure logic with tests), and `trim.rs` exports a part of a recording.
   `src-tauri/examples/record_region.rs` runs it from the command line.
 - `src-tauri/src/record_session.rs` runs one recording for the user: the bar (`record-control.html`, `src/record-control.ts`; its texts and buttons are in `src/record-status.ts`), the red outline (`record-outline.html`), countdown, Stop and Cancel, and saving.
   It starts from the overlay (`overlay_record`).

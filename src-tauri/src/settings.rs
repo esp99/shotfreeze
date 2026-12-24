@@ -82,8 +82,10 @@ pub struct CaptureOptions {
     pub capture_type: CaptureType,
     /// Seconds to wait before the screen freezes; 0 captures at once.
     pub delay_seconds: u32,
-    /// Whether a video records the system sound. The recording bar changes it too.
+    /// Whether a video records the computer's sound. The recording bar changes it too.
     pub record_sound: bool,
+    /// The same for the microphone.
+    pub record_microphone: bool,
 }
 
 /// The longest delay accepted, in seconds. The panel offers shorter ones.
@@ -375,7 +377,7 @@ mod tests {
         let dir = temp_config_dir("capture-options");
         let file = SettingsFile::new(&dir);
         let mut settings = file.load();
-        settings.capture_options = CaptureOptions { capture_type: CaptureType::AllMonitors, delay_seconds: 5, record_sound: true };
+        settings.capture_options = CaptureOptions { capture_type: CaptureType::AllMonitors, delay_seconds: 5, record_sound: false, record_microphone: true };
         file.save(&settings).unwrap();
         let text = fs::read_to_string(dir.join("settings.json")).unwrap();
         assert!(text.contains(r#""captureType": "allMonitors""#) && text.contains(r#""delaySeconds": 5"#), "{text}");
@@ -397,7 +399,7 @@ mod tests {
 
     #[test]
     fn capture_delays_are_limited() {
-        let options = |delay_seconds| CaptureOptions { capture_type: CaptureType::Window, delay_seconds, record_sound: false };
+        let options = |delay_seconds| CaptureOptions { capture_type: CaptureType::Window, delay_seconds, ..CaptureOptions::default() };
         assert!(options(10).validated().is_ok());
         assert!(options(MAX_CAPTURE_DELAY + 1).validated().is_err());
     }

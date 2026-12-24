@@ -175,7 +175,7 @@ body {
 }
 
 /* A narrow monitor, for example one standing upright: icons only, with their tooltips. */
-@media (max-width: 860px) {
+@media (max-width: 960px) {
   #bar button[data-action] > span {
     display: none;
   }

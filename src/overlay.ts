@@ -45,6 +45,7 @@ import {
   type BarAction,
   type CaptureChoice,
   type OverlayStart,
+  type RecordedSound,
 } from './overlay/bar.ts';
 import { barReach, closeDelayMenu, hideBar, installBar, isDelayMenuOpen, showBar } from './overlay/bar-view.ts';
 import { hintText } from './overlay/hint.ts';
@@ -91,8 +92,9 @@ interface OverlayFrame {
   windows: ScreenWindow[];
   /** What the bar starts with; `any` for the hotkey. */
   start: OverlayStart;
-  /** Whether videos are recorded with the computer's sound. */
+  /** Whether videos are recorded with the computer's sound, and with the microphone. */
   recordSound: boolean;
+  recordMicrophone: boolean;
 }
 
 /** What the overlay whose bar or keys change the choice tells the others. */
@@ -100,7 +102,7 @@ interface SharedChoice {
   from: string;
   sessionId: number;
   choice: CaptureChoice;
-  sound: boolean;
+  sound: RecordedSound;
 }
 
 /** The window (or control inside it) that a click would capture. */
@@ -169,7 +171,7 @@ let pointerClient = { x: 0, y: 0 };
 let renderQueued = false;
 /** What the next click or drag captures. Shared by all overlays. */
 let choice: CaptureChoice = choiceFromStart('any');
-let recordSound = false;
+let recordedSound: RecordedSound = { computer: false, microphone: false };
 
 // ---- Coordinates ----
 
@@ -318,7 +320,7 @@ async function loadSession() {
   pointerClient = { x: 0, y: Infinity };
   // Also clears what was chosen during the previous capture.
   choice = choiceFromStart(next.start);
-  recordSound = next.recordSound;
+  recordedSound = { computer: next.recordSound, microphone: next.recordMicrophone };
   screenCanvas.style.cursor = 'crosshair';
   screenCanvas.width = next.width;
   screenCanvas.height = next.height;
@@ -420,10 +422,10 @@ function selectionBounds(): DesktopRect {
  * where the new choice can use it: Window needs a click on a window instead, and a video or
  * a scrolling capture gets the part on the monitor holding most of it.
  */
-function setChoice(next: CaptureChoice, sound = recordSound) {
+function setChoice(next: CaptureChoice, sound = recordedSound) {
   if (!frame) return;
   choice = next;
-  recordSound = sound;
+  recordedSound = sound;
   const message: SharedChoice = { from: windowLabel, sessionId: frame.sessionId, choice, sound };
   emit('overlay-choice', message);
   if (mode.kind === 'adjusting' && selection) {
@@ -439,6 +441,12 @@ function setChoice(next: CaptureChoice, sound = recordSound) {
     }
   }
   requestRender();
+}
+
+function switchSound(source: keyof RecordedSound) {
+  const on = !recordedSound[source];
+  setChoice(choice, { ...recordedSound, [source]: on });
+  invoke('set_record_sound', { source, on }).catch(console.error);
 }
 
 /** A click on the capture bar. */
@@ -461,8 +469,10 @@ function barAction(action: Exclude<BarAction, 'delay'>) {
       captureFullScreen('all');
       break;
     case 'sound':
-      setChoice(choice, !recordSound);
-      invoke('set_record_sound', { sound: recordSound }).catch(console.error);
+      switchSound('computer');
+      break;
+    case 'microphone':
+      switchSound('microphone');
       break;
     case 'close':
       cancelCapture();
@@ -703,7 +713,7 @@ function updateBar() {
     const covered = (top: number) => clipSelection(selection!, { x, y: top, width, height: reach }) !== null;
     atBottom = covered(y) && !covered(y + height - reach);
   }
-  showBar(choice, recordSound, atBottom);
+  showBar(choice, recordedSound, atBottom);
 }
 
 function updateHint() {
@@ -898,7 +908,7 @@ await listen<boolean>('overlay-ctrl', (event) => {
 await listen<SharedChoice>('overlay-choice', (event) => {
   if (event.payload.from === windowLabel || event.payload.sessionId !== frame?.sessionId) return;
   choice = event.payload.choice;
-  recordSound = event.payload.sound;
+  recordedSound = event.payload.sound;
   requestRender();
 });
 installBar({

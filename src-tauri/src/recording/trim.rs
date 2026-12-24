@@ -11,8 +11,7 @@ use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 
 use super::encoder::{Container, Encoder, PictureFormat};
-use super::sound::BYTES_PER_MOMENT;
-use super::timing::{frame_ticks, sound_position, FRAMES_PER_SECOND, SOUND_RATE, TICKS_PER_SECOND};
+use super::timing::{frame_ticks, sound_position, BYTES_PER_MOMENT, FRAMES_PER_SECOND, SOUND_RATE, TICKS_PER_SECOND};
 use super::{explain, remove_failed_file, screen, MediaLibraries};
 
 /// "Whichever stream comes next in the file", and the first stream of each kind.

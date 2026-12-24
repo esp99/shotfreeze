@@ -1,11 +1,12 @@
 // The capture bar on screen: wires its buttons and shows the current choice. What the
 // buttons mean is in `bar.ts`; `overlay.ts` carries the actions out.
-import { barItems, type BarAction, type CaptureChoice } from './bar.ts';
+import { barItems, type BarAction, type CaptureChoice, type RecordedSound } from './bar.ts';
 
 const bar = document.querySelector<HTMLDivElement>('#bar')!;
 const delayMenu = document.querySelector<HTMLDivElement>('#delay-menu')!;
 const delayButton = bar.querySelector<HTMLButtonElement>('[data-action="delay"]')!;
 const soundState = document.querySelector<HTMLSpanElement>('#sound-state')!;
+const microphoneState = document.querySelector<HTMLSpanElement>('#microphone-state')!;
 
 export interface BarHandlers {
   act: (action: Exclude<BarAction, 'delay'>) => void;
@@ -33,11 +34,12 @@ export function installBar(handlers: BarHandlers) {
   });
 }
 
-export function showBar(choice: CaptureChoice, sound: boolean, atBottom: boolean) {
+export function showBar(choice: CaptureChoice, sound: RecordedSound, atBottom: boolean) {
   bar.hidden = false;
   bar.classList.toggle('at-bottom', atBottom);
   bar.classList.toggle('video', choice.video);
-  soundState.textContent = sound ? 'on' : 'off';
+  soundState.textContent = sound.computer ? 'on' : 'off';
+  microphoneState.textContent = sound.microphone ? 'on' : 'off';
   for (const [action, item] of Object.entries(barItems(choice, sound))) {
     const button = bar.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)!;
     button.hidden = !item.visible;

@@ -7,8 +7,7 @@ use windows::core::{Interface, Result, GUID, HSTRING};
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
 use windows::Win32::Media::MediaFoundation::*;
 
-use super::sound::BYTES_PER_MOMENT;
-use super::timing::{frame_ticks, sound_ticks, FRAMES_PER_SECOND, SOUND_RATE};
+use super::timing::{frame_ticks, BYTES_PER_MOMENT, sound_ticks, FRAMES_PER_SECOND, SOUND_RATE};
 
 /// A complete picture at least this often. The file can only be cut, and seeking only
 /// lands, at complete pictures.

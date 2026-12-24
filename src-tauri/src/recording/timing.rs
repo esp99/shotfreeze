@@ -96,7 +96,8 @@ pub struct SoundTrack {
 }
 
 impl SoundTrack {
-    /// Where the next sound will be written.
+    /// Where the next sound will be written. The mixer counts for itself.
+    #[cfg(test)]
     pub fn position(&self) -> u64 {
         self.written as u64
     }
@@ -129,6 +130,75 @@ impl SoundTrack {
         self.written += silence;
         silence as u64
     }
+}
+
+/// Joins the computer's sound and the microphone into one track.
+///
+/// Every source has its own `SoundTrack`, which puts its packets where they belong in time.
+/// Adding up what lies at the same place therefore keeps the sources in step, although their
+/// packets arrive at different moments. Sound is 16-bit stereo in bytes, as Windows wants it.
+pub struct SoundMixer {
+    sources: Vec<SourceTrack>,
+    /// Where the next mixed sound belongs.
+    position: u64,
+}
+
+#[derive(Default)]
+struct SourceTrack {
+    track: SoundTrack,
+    /// Placed, but not mixed yet, because another source is not that far.
+    waiting: Vec<u8>,
+}
+
+/// 16-bit stereo: 4 bytes for one moment of sound.
+pub const BYTES_PER_MOMENT: usize = 4;
+
+impl SoundMixer {
+    pub fn new(source_count: usize) -> Self {
+        SoundMixer { sources: (0..source_count).map(|_| SourceTrack::default()).collect(), position: 0 }
+    }
+
+    /// Adds a packet of a source, played or heard at `start` (see `SoundTrack::place`).
+    pub fn add(&mut self, source: usize, start: Option<i64>, sound: &[u8]) {
+        let SourceTrack { track, waiting } = &mut self.sources[source];
+        let placement = track.place(start, (sound.len() / BYTES_PER_MOMENT) as u64);
+        add_silence(waiting, placement.silence);
+        waiting.extend_from_slice(&sound[placement.skip as usize * BYTES_PER_MOMENT..]);
+    }
+
+    /// Adds silence to every source that has been quiet until `now`.
+    pub fn fill_quiet(&mut self, now: i64) {
+        for SourceTrack { track, waiting } in &mut self.sources {
+            add_silence(waiting, track.fill_quiet(now));
+        }
+    }
+
+    /// Makes every source last until `end`.
+    pub fn fill_to(&mut self, end: i64) {
+        for SourceTrack { track, waiting } in &mut self.sources {
+            add_silence(waiting, track.fill_to(end));
+        }
+    }
+
+    /// The mixed sound up to where all sources are, and where it belongs.
+    pub fn take(&mut self) -> (Vec<u8>, u64) {
+        let length = self.sources.iter().map(|source| source.waiting.len()).min().unwrap_or(0);
+        let mut pieces = self.sources.iter_mut().map(|source| source.waiting.drain(..length).collect::<Vec<u8>>());
+        let mut mixed = pieces.next().unwrap_or_default();
+        for piece in pieces {
+            for (sum, value) in mixed.chunks_exact_mut(2).zip(piece.chunks_exact(2)) {
+                let added = i16::from_le_bytes([sum[0], sum[1]]).saturating_add(i16::from_le_bytes([value[0], value[1]]));
+                sum.copy_from_slice(&added.to_le_bytes());
+            }
+        }
+        let position = self.position;
+        self.position += (length / BYTES_PER_MOMENT) as u64;
+        (mixed, position)
+    }
+}
+
+fn add_silence(sound: &mut Vec<u8>, moments: u64) {
+    sound.resize(sound.len() + moments as usize * BYTES_PER_MOMENT, 0);
 }
 
 #[cfg(test)]
@@ -247,6 +317,61 @@ mod tests {
         assert_eq!(track.fill_to(1000), 1000);
         assert_eq!(track.fill_to(900), 0);
         assert_eq!(track.position(), 1000);
+    }
+
+    /// `length` moments of sound with the same value everywhere.
+    fn tone(value: i16, length: usize) -> Vec<u8> {
+        value.to_le_bytes().repeat(length * 2)
+    }
+
+    /// The left values of 16-bit stereo sound.
+    fn left(sound: &[u8]) -> Vec<i16> {
+        sound.chunks_exact(BYTES_PER_MOMENT).map(|moment| i16::from_le_bytes([moment[0], moment[1]])).collect()
+    }
+
+    #[test]
+    fn one_source_comes_out_as_it_went_in() {
+        let mut mixer = SoundMixer::new(1);
+        mixer.add(0, Some(0), &tone(7, 480));
+        assert_eq!(mixer.take(), (tone(7, 480), 0));
+        mixer.add(0, Some(480), &tone(9, 480));
+        assert_eq!(mixer.take(), (tone(9, 480), 480));
+        assert_eq!(mixer.take(), (Vec::new(), 960));
+    }
+
+    #[test]
+    fn two_sources_are_added_up_where_they_belong() {
+        let mut mixer = SoundMixer::new(2);
+        mixer.add(0, Some(0), &tone(100, 4));
+        // The microphone's packet arrives later and was heard two moments after the start.
+        assert!(mixer.take().0.is_empty());
+        mixer.add(1, Some(2), &tone(30, 4));
+        let (sound, position) = mixer.take();
+        assert_eq!((left(&sound), position), (vec![100, 100, 130, 130], 0));
+        mixer.add(0, Some(4), &tone(100, 4));
+        let (sound, position) = mixer.take();
+        assert_eq!((left(&sound), position), (vec![130, 130], 4));
+    }
+
+    #[test]
+    fn loud_sources_together_stay_within_the_limits() {
+        let mut mixer = SoundMixer::new(2);
+        mixer.add(0, Some(0), &tone(30_000, 1));
+        mixer.add(1, Some(0), &tone(30_000, 1));
+        assert_eq!(left(&mixer.take().0), [i16::MAX]);
+    }
+
+    #[test]
+    fn a_silent_source_does_not_hold_up_the_other() {
+        let mut mixer = SoundMixer::new(2);
+        for packet in 0..100 {
+            mixer.add(0, Some(packet * 480), &tone(5, 480));
+        }
+        mixer.fill_quiet(48_000);
+        let (sound, _) = mixer.take();
+        assert_eq!(left(&sound), vec![5; (48_000 - SOUND_DELAY) as usize]);
+        mixer.fill_to(48_000);
+        assert_eq!(left(&mixer.take().0).len() as i64, SOUND_DELAY);
     }
 
     #[test]

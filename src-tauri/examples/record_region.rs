@@ -1,7 +1,7 @@
 //! Runs the recording engine without the app, for testing. Run from `src-tauri`:
 //!
 //! ```text
-//! cargo run --release --example record_region -- <left> <top> <width> <height> <seconds> <out.mp4> [--sound] [--no-cursor] [--software]
+//! cargo run --release --example record_region -- <left> <top> <width> <height> <seconds> <out.mp4> [--sound] [--microphone] [--no-cursor] [--software]
 //! ```
 //!
 //! `record_region trim <recording.mp4> <out.mp4> <first frame> <end frame>` exports a part.
@@ -27,7 +27,7 @@ fn main() -> Result<(), String> {
         return trim(&args[1..]);
     }
     if args.len() < 6 {
-        return Err("usage: record_region <left> <top> <width> <height> <seconds> <out.mp4> [--sound] [--no-cursor] [--software]".into());
+        return Err("usage: record_region <left> <top> <width> <height> <seconds> <out.mp4> [--sound] [--microphone] [--no-cursor] [--software]".into());
     }
     let number = |index: usize| args[index].parse::<i32>().map_err(|e| format!("{}: {e}", args[index]));
     let has = |flag: &str| args.iter().any(|argument| argument == flag);
@@ -43,7 +43,8 @@ fn main() -> Result<(), String> {
             height: number(3)? as u32,
         },
         output: args[5].clone().into(),
-        system_sound: has("--sound"),
+        computer_sound: has("--sound"),
+        microphone: has("--microphone"),
         show_cursor: !has("--no-cursor"),
         allow_hardware_encoder: !has("--software"),
         start_at: None,
@@ -57,6 +58,7 @@ fn main() -> Result<(), String> {
     while recording.elapsed() < length && !recording.has_ended() {
         std::thread::sleep(Duration::from_millis(5));
     }
+    println!("{:?}", recording.sound());
     let ran = recording.elapsed();
     let stopping = Instant::now();
     let report = recording.stop()?;

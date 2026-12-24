@@ -27,8 +27,10 @@ export const DELAYS = [0, 3, 5, 10];
 export interface CaptureOptions {
   captureType: CaptureType;
   delaySeconds: number;
-  /** Whether a video records the system sound. */
+  /** Whether a video records the computer's sound. */
   recordSound: boolean;
+  /** Whether a video records the microphone. */
+  recordMicrophone: boolean;
 }
 
 export function captureTypeLabel(type: CaptureType): string {
