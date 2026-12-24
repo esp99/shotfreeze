@@ -88,7 +88,7 @@ const LIMIT_MESSAGE_TIME: Duration = Duration::from_secs(4);
 const FAILURE_MESSAGE_TIME: Duration = Duration::from_secs(15);
 /// After this long without a fitting picture the bar no longer names a direction.
 const DIRECTION_TRUST_TIME: Duration = Duration::from_secs(5);
-/// How often the user's keys and mouse are checked while waiting.
+/// How often Esc and the bar's buttons are checked while waiting.
 const INPUT_POLL_INTERVAL: Duration = Duration::from_millis(15);
 /// How long the end of a capture waits at most for the user to let go of Esc.
 const ESCAPE_RELEASE_TIME: Duration = Duration::from_secs(2);
@@ -242,7 +242,8 @@ pub fn start(app: &AppHandle, target: ScrollTarget) {
             }
         }
         close_control_window(&app);
-        // Give Esc back before another capture may start.
+        // Give Esc back before another capture may start. After a panic Rust drops the value
+        // by itself; this line only makes sure that it happens before the lock is released.
         drop(escape_key);
         state.status.lock().unwrap().take();
         crate::overlay::release_capture_lock(&app);
@@ -332,7 +333,10 @@ fn ask_how_to_go_on(stage: &Stage, stitcher: &ScrollStitcher, end: SessionEnd) -
     };
     stage.publish(phase, stitcher);
     let state = stage.app.state::<ScrollCaptureState>();
-    forget_earlier_escape(stage.app);
+    if phase == Phase::Stuck {
+        // Esc throws the capture away here, so a press from before the question does not count.
+        forget_earlier_escape(stage.app);
+    }
     loop {
         match state.take_request() {
             UserRequest::Nothing => {}
@@ -559,7 +563,8 @@ fn pointer_place(
 }
 
 /// Returns at once while the pointer is parked. Otherwise shows "paused" and waits: until
-/// the pointer rests on the region or on the bar's text, and then parks it again; or until
+/// the pointer rests on the region or on the bar's text with no mouse button held (the user
+/// may be dragging something), and then parks it again; or until
 /// the user takes it there from elsewhere. Returns how the capture ends if the user ends it
 /// meanwhile.
 fn wait_until_free_to_scroll(stage: &Stage, stitcher: &ScrollStitcher, watcher: &UserWatcher) -> Option<SessionEnd> {
@@ -577,7 +582,7 @@ fn wait_until_free_to_scroll(stage: &Stage, stitcher: &ScrollStitcher, watcher: 
             return Some(end);
         }
         let position = input::pointer_position();
-        if position != last_position {
+        if position != last_position || input::mouse_button_held() {
             last_position = position;
             resting_since = Instant::now();
         }
@@ -728,11 +733,14 @@ struct EscapeKey {
 impl EscapeKey {
     fn take(app: &AppHandle) -> Self {
         let state = app.state::<ScrollCaptureState>();
-        state.escape_pressed.store(false, Ordering::SeqCst);
+        // Forget presses from before the capture. From here on every press counts, also while
+        // the bar is still opening.
+        forget_earlier_escape(app);
         // Set first: the key may be pressed as soon as it is registered.
         state.escape_taken.store(true, Ordering::SeqCst);
         if let Err(error) = app.global_shortcut().register(hotkey::escape()) {
-            // Another app owns Esc. Then it is only watched (see `escape_pressed`).
+            // Another app owns Esc, or it is the user's capture hotkey. Then it is only watched
+            // (see `escape_pressed`).
             eprintln!("Scrolling capture: Esc could not be registered: {error}");
             state.escape_taken.store(false, Ordering::SeqCst);
         }
@@ -751,9 +759,12 @@ impl Drop for EscapeKey {
         while input::escape_held() && waiting_since.elapsed() < ESCAPE_RELEASE_TIME {
             std::thread::sleep(INPUT_POLL_INTERVAL);
         }
-        // This fails when the user changed the capture hotkey meanwhile, because that
-        // unregisters every hotkey. Esc is free then too.
-        let _ = self.app.global_shortcut().unregister(hotkey::escape());
+        // When the user made Esc the capture hotkey meanwhile, it has to stay registered.
+        if !hotkey::capture_hotkey_is_escape(&self.app) {
+            // This fails when the user chose another capture hotkey meanwhile, because that
+            // unregisters every hotkey. Esc is free then too.
+            let _ = self.app.global_shortcut().unregister(hotkey::escape());
+        }
         state.escape_taken.store(false, Ordering::SeqCst);
     }
 }
@@ -791,8 +802,6 @@ struct UserWatcher {
 
 impl UserWatcher {
     fn new(app: &AppHandle) -> Self {
-        // Forget key presses from before the capture started.
-        forget_earlier_escape(app);
         UserWatcher { app: app.clone() }
     }
 
@@ -944,7 +953,7 @@ mod input {
     use windows::Win32::Foundation::{HWND, POINT};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_WHEEL, MOUSEINPUT,
-        VK_ESCAPE,
+        VIRTUAL_KEY, VK_ESCAPE, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         GetCursorPos, SetCursorPos, SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WHEEL_DELTA,
@@ -993,16 +1002,20 @@ mod input {
     /// call, and the highest bit while it is held down. Checking both catches short taps
     /// between two checks.
     pub fn escape_pressed() -> bool {
-        escape_state() & 0x8001 != 0
+        key_state(VK_ESCAPE) & 0x8001 != 0
     }
 
     pub fn escape_held() -> bool {
-        escape_state() & 0x8000 != 0
+        key_state(VK_ESCAPE) & 0x8000 != 0
     }
 
-    fn escape_state() -> u16 {
+    pub fn mouse_button_held() -> bool {
+        [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].into_iter().any(|button| key_state(button) & 0x8000 != 0)
+    }
+
+    fn key_state(key: VIRTUAL_KEY) -> u16 {
         // SAFETY: plain call without pointers.
-        unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 }
+        unsafe { GetAsyncKeyState(key.0 as i32) as u16 }
     }
 
     /// Leaves the window out of screenshots and screen recordings (Windows 10 2004 and
@@ -1026,6 +1039,9 @@ mod input {
         false
     }
     pub fn escape_held() -> bool {
+        false
+    }
+    pub fn mouse_button_held() -> bool {
         false
     }
     pub fn exclude_from_capture<T>(_window: T) {}

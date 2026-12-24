@@ -25,6 +25,15 @@ pub fn escape() -> Shortcut {
     Shortcut::new(None, Code::Escape)
 }
 
+/// Whether the user chose Esc itself as the capture hotkey.
+pub fn capture_hotkey_is_escape(app: &AppHandle) -> bool {
+    let state = app.state::<AppState>();
+    // A panic elsewhere while the settings were locked "poisons" the lock. The settings are
+    // still readable then, and this must not panic too, because it runs while cleaning up.
+    let settings = state.settings.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    parse_shortcut(&settings.capture_hotkey).is_ok_and(|shortcut| shortcut == escape())
+}
+
 pub fn parse_shortcut(text: &str) -> Result<Shortcut, String> {
     text.trim()
         .parse::<Shortcut>()

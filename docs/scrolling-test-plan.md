@@ -50,7 +50,7 @@ Mark each as seen or not seen.
 3. Explorer: move the pointer onto the list halfway. Expected now: matching fails and the image is cut off.
 4. By hand (`SNAPSHOT_MANAGER_SCROLL_TEST_NO_WHEEL=1`): scroll one notch up. Expected now: "Lost the place" although nothing was too fast. Then overshoot upwards and come back down.
 5. A page whose content is replaced halfway, and one over 30,000 px. Expected now: a cut-off image without a word.
-6. Click a link in the area to stop; press Esc with a dialog open in the page. Expected now: the page reacts as well.
+6. Click a link in the area, then press Esc with a dialog open in the page. Expected since issue #2: the click does not end the capture, and Esc ends it without closing the dialog.
 7. Press Stop at once and while a step is running, ten times each. Every click must count.
 8. With "Scroll inactive windows when hovering over them" off in Windows Settings (put it back afterwards): does the content scroll at all?
 
