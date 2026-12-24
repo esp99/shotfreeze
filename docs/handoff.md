@@ -19,14 +19,15 @@
   - The release was built again on 2026-12-24 with this and the video recording (see below).
   - The harness is in `.operator\scroll\live` (see its README): it reads a hidden row number back from the saved image, so gaps and repeats show without looking.
   - Building with `cargo --config 'profile.dev.package.snapshot-manager.opt-level=1' build` keeps matching as fast as in a release; without it the stitcher is about 20 times slower. Copy the exe elsewhere to test while the next build runs.
-- Session 2026-12-24, video recording (TASK-18), on the local branch `video-recording`, not merged and not pushed. TASK-18.1, 18.2, 18.4, 18.5, and 21 are Done. Unit tests pass (111 Rust, 159 front end); results are in the notes of TASK-18.1 to 18.5.
+- Session 2026-12-24, video recording (TASK-18), merged into `main` (local only). TASK-18.1, 18.2, 18.4, 18.5, and 21 are Done. Unit tests pass (111 Rust, 159 front end); results are in the notes of TASK-18.1 to 18.5.
   - Owner review, then TASK-18.3 can be closed: record something and look at the red outline and the bar (they cannot be photographed), and at the viewer.
   - Found and fixed: videos 577 to 719 lines high played with wrong colours. Recordings made before the fix stay that way.
   - Not tested: a really full disk (failing writes were simulated by locking the file).
   - Long recording (32 minutes, with sound): no lost frames, sound drifts about 20 ms, 8% of one core, 1.14 GB per hour.
   - The release was built on 2026-12-24 from this branch and is running; recordings play in it. The release has no log file: messages show only when it is started from a terminal.
   - Test scripts: `.operator\video` (see its README.txt). Display scaling is back at 100% on both monitors; the recommended value for DISPLAY1 is 125%.
-- Next: the owner's review above, then merge `video-recording` into `main`. After that the open checks of TASK-39.4 and 39.6 (scrolling capture). TASK-17, 39.5, and 39.7 wait for the owner's answers.
+- Session 2026-12-24, capture bar (TASK-40), icon buttons on library cards (TASK-41), and sound wording (TASK-42): Done on the branch `capture-bar`, not merged. Checked live on both monitors at 100% and DISPLAY1 at 150% with `.operator\video\live-bar.mjs`, `live-bar2.mjs`, and `live-cards.mjs`. The running release does not have it yet.
+- Next: the owner tries the bar and the icons, then merge `capture-bar` into `main` and build the release. TASK-18.3 waits only for the owner to confirm the red outline. After that the open checks of TASK-39.4 and 39.6 (scrolling capture). TASK-17, 39.5, and 39.7 wait for the owner's answers.
 - TASK-35 (2026-12-07): the editor and export canvases draw on the CPU (`willReadFrequently`), because the GPU canvas antialiased and blurred differently; editor, Copy and Export are now identical at 100% on both monitors. Step and callout shadows now scale with zoom. Helpers: `.operator\shadow-compare.mjs`, `copy-compare.mjs`, `crop-hint-check.mjs`.
 - Other helpers in `.operator\` (not committed): `set-after-capture.ps1` (changes the Settings option through UI Automation), `tray-quit.ps1` (Quit from the tray menu), `open-capture.mjs`, `type-unfinished.mjs`, `live-undo-zoom.mjs`, `proto-shots.mjs` (prototype screenshots in headless Edge), `scroll\` (TASK-15 test content).
 - `src-tauri\target\release\snapshot-manager.exe` is only as current as the last `npm.cmd run tauri build`; use `tauri dev` to test current code.

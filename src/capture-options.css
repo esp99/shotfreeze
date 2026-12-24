@@ -38,16 +38,21 @@ legend {
   cursor: pointer;
 }
 
-#types .description {
+#types .description,
+#sound .description {
   grid-column: 2;
+}
+
+.description {
   color: #59636e;
   font-size: 12px;
 }
 
 #sound {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto 1fr;
   align-items: center;
-  gap: 6px;
+  column-gap: 8px;
   padding: 0 12px;
 }
 

@@ -16,10 +16,14 @@
 //! 4. Cancel in the countdown window, opening the panel again, or any other capture (the
 //!    hotkey, **New capture**) ends the countdown. The hotkey then captures at once.
 //!
+//! The capture bar in the overlay uses the same countdown for its delay
+//! (`open_overlay_after_delay`).
+//!
 //! Each countdown has a number (`generation`). Cancelling or starting another one
 //! increases it, and a countdown thread that finds its number outdated stops quietly.
 
-use crate::settings::{CaptureOptions, CaptureType};
+use crate::overlay::OverlayStart;
+use crate::settings::{CaptureOptions, CaptureType, MAX_CAPTURE_DELAY};
 use crate::AppState;
 use serde::Serialize;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -116,22 +120,44 @@ pub fn cancel_countdown(app: &AppHandle) -> bool {
     was_running
 }
 
-/// Starts the chosen capture: at once, or after a countdown.
-fn start(app: &AppHandle, options: CaptureOptions) {
+/// Counts down and then opens the overlay as `overlay_start` says, for a delay chosen in
+/// the overlay's capture bar.
+pub fn open_overlay_after_delay(app: &AppHandle, overlay_start: OverlayStart, seconds: u32) {
+    let shown_as = match overlay_start {
+        OverlayStart::Any => CaptureType::Region,
+        OverlayStart::Window => CaptureType::Window,
+        OverlayStart::Scrolling => CaptureType::Scrolling,
+        OverlayStart::Recording | OverlayStart::RecordingWindow => CaptureType::Video,
+    };
+    start(app, shown_as, seconds.min(MAX_CAPTURE_DELAY), move |app| {
+        crate::overlay::start_capture(app, overlay_start)
+    });
+}
+
+/// Starts a capture by calling `begin`: at once, or after a countdown.
+///
+/// `begin` is a closure, a small function value. `FnOnce` says it is called at most once,
+/// and `Send + 'static` that it can safely run on another thread.
+fn start<F>(app: &AppHandle, capture_type: CaptureType, delay_seconds: u32, begin: F)
+where
+    F: FnOnce(&AppHandle) + Send + 'static,
+{
     let state = app.state::<CountdownState>();
     // Taking a new number makes any earlier countdown stop.
     let generation = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
     close_countdown_window(app);
     let app = app.clone();
     std::thread::spawn(move || {
-        if options.delay_seconds == 0 {
+        if delay_seconds == 0 {
             std::thread::sleep(PANEL_CLOSE_DELAY);
             if is_current(&app, generation) {
-                begin_capture(&app, options.capture_type);
+                begin(&app);
             }
             return;
         }
-        run_countdown(&app, options, generation);
+        if run_countdown(&app, capture_type, delay_seconds, generation) {
+            begin(&app);
+        }
     });
 }
 
@@ -139,24 +165,25 @@ fn is_current(app: &AppHandle, generation: u64) -> bool {
     app.state::<CountdownState>().generation.load(Ordering::SeqCst) == generation
 }
 
-fn run_countdown(app: &AppHandle, options: CaptureOptions, generation: u64) {
+/// Shows the countdown until it ends. Returns false if it was cancelled.
+fn run_countdown(app: &AppHandle, capture_type: CaptureType, delay_seconds: u32, generation: u64) -> bool {
     let state = app.state::<CountdownState>();
     let publish = |seconds_left| {
-        let status = CountdownStatus { capture_type: options.capture_type, seconds_left };
+        let status = CountdownStatus { capture_type, seconds_left };
         *state.status.lock().unwrap() = Some(status);
         let _ = app.emit("capture-countdown", status);
     };
-    publish(options.delay_seconds);
+    publish(delay_seconds);
     if let Err(error) = open_countdown_window(app) {
         // The countdown still runs; it just cannot be seen or cancelled with the mouse.
         eprintln!("{error}");
     }
 
-    let end = Instant::now() + Duration::from_secs(options.delay_seconds as u64);
-    let mut shown = options.delay_seconds;
+    let end = Instant::now() + Duration::from_secs(delay_seconds as u64);
+    let mut shown = delay_seconds;
     loop {
         if !is_current(app, generation) {
-            return;
+            return false;
         }
         let left = end.saturating_duration_since(Instant::now());
         if left.is_zero() {
@@ -178,16 +205,16 @@ fn run_countdown(app: &AppHandle, options: CaptureOptions, generation: u64) {
         .compare_exchange(generation, generation + 1, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
     {
-        return;
+        return false;
     }
     state.status.lock().unwrap().take();
     close_countdown_window(app);
-    begin_capture(app, options.capture_type);
+    true
 }
 
 /// Starts one capture type now. Add a branch here for a new type.
 fn begin_capture(app: &AppHandle, capture_type: CaptureType) {
-    use crate::overlay::{self, FullScreen, OverlayStart};
+    use crate::overlay::{self, FullScreen};
     match capture_type {
         CaptureType::Region => overlay::start_capture(app, OverlayStart::Any),
         CaptureType::Window => overlay::start_capture(app, OverlayStart::Window),
@@ -343,7 +370,7 @@ pub fn start_capture_with_options(app: AppHandle, options: CaptureOptions) -> Re
         }
     }
     close_panel(&app);
-    start(&app, options);
+    start(&app, options.capture_type, options.delay_seconds, move |app| begin_capture(app, options.capture_type));
     Ok(())
 }
 

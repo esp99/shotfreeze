@@ -329,6 +329,7 @@ fn main() {
             overlay::overlay_confirm_all,
             overlay::overlay_confirm_window,
             overlay::overlay_cancel,
+            overlay::overlay_delay,
             overlay::overlay_scroll_capture,
             overlay::overlay_record,
             viewer::load_trim,

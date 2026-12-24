@@ -32,7 +32,7 @@ export function barContent(status: RecordStatus): BarContent {
         label: status.sound ? 'Sound: on' : 'Sound: off',
         action: status.sound ? 'soundOff' : 'soundOn',
         disabled: status.soundLocked,
-        title: 'Record what the computer plays',
+        title: 'Include computer sound (the microphone is not recorded)',
       };
       const text = status.secondsLeft > 0 ? `Recording starts in ${status.secondsLeft}` : 'Starting…';
       return { text, buttons: [sound, { label: 'Cancel', action: 'cancel' }], live: false };

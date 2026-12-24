@@ -25,9 +25,28 @@
 // adjustable selection on screen, S starts the scrolling capture of it right away.
 // Scrolling capture works on one monitor: in this mode a selection stops at the monitor's
 // edge, and a selection or window covering several is cut to the one holding most of it.
+//
+// The capture bar at the top of every monitor changes what is captured (`choice`): a
+// screenshot or a video, and an area, a window, or a scrolling capture. Its Full screen and
+// All monitors act at once, like F and A, and V switches between screenshot and video. The
+// overlays share the choice (`setChoice`). A delay closes the overlays and opens them again
+// on a newly frozen screen, with the same choice.
 import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
+import {
+  choiceFromStart,
+  monitorWithMostOf,
+  needsOneMonitor,
+  startFromChoice,
+  withoutScrolling,
+  withPick,
+  withVideo,
+  type BarAction,
+  type CaptureChoice,
+  type OverlayStart,
+} from './overlay/bar.ts';
+import { barReach, closeDelayMenu, hideBar, installBar, isDelayMenuOpen, showBar } from './overlay/bar-view.ts';
 import { hintText } from './overlay/hint.ts';
 import {
   clamp,
@@ -65,15 +84,23 @@ interface OverlayFrame {
   y: number;
   /** The smallest rectangle around all monitors. Selections stay inside it. */
   desktop: DesktopRect;
+  /** Every monitor in desktop pixels. */
+  monitors: DesktopRect[];
   frameUrl: string;
   /** Every window on screen when the capture started, topmost first. */
   windows: ScreenWindow[];
-  /**
-   * `any` (the hotkey): drag a region or click a window. From the capture options panel,
-   * `window` picks windows only (a drag does not draw), and `scrolling` starts in
-   * scrolling capture mode. `recording` chooses what to record as a video.
-   */
-  start: 'any' | 'window' | 'scrolling' | 'recording';
+  /** What the bar starts with; `any` for the hotkey. */
+  start: OverlayStart;
+  /** Whether videos are recorded with the computer's sound. */
+  recordSound: boolean;
+}
+
+/** What the overlay whose bar or keys change the choice tells the others. */
+interface SharedChoice {
+  from: string;
+  sessionId: number;
+  choice: CaptureChoice;
+  sound: boolean;
 }
 
 /** The window (or control inside it) that a click would capture. */
@@ -140,8 +167,9 @@ let hover: HoverTarget | null = null;
 let pointer: DesktopPoint | null = null;
 let pointerClient = { x: 0, y: 0 };
 let renderQueued = false;
-/** True after S: the next capture is a scrolling capture. Shared by all overlays. */
-let scrollMode = false;
+/** What the next click or drag captures. Shared by all overlays. */
+let choice: CaptureChoice = choiceFromStart('any');
+let recordSound = false;
 
 // ---- Coordinates ----
 
@@ -286,8 +314,11 @@ async function loadSession() {
   selectionRevision = 0;
   hover = null;
   pointer = null;
-  // Also clears S pressed on another overlay during the previous capture.
-  scrollMode = next.start === 'scrolling';
+  // Until the mouse moves here, the hint stays at the top.
+  pointerClient = { x: 0, y: Infinity };
+  // Also clears what was chosen during the previous capture.
+  choice = choiceFromStart(next.start);
+  recordSound = next.recordSound;
   screenCanvas.style.cursor = 'crosshair';
   screenCanvas.width = next.width;
   screenCanvas.height = next.height;
@@ -307,19 +338,20 @@ function resetAfterCapture() {
   selection = null;
   hover = null;
   pointer = null;
-  scrollMode = false;
+  choice = choiceFromStart('any');
   loupe.hidden = true;
+  hideBar();
   screen.clearRect(0, 0, screenCanvas.width, screenCanvas.height);
 }
 
 function confirmSelection() {
   if (!frame || !selection) return;
   const area = rectFromSelection(selection);
-  if (scrollMode) {
+  if (choice.pick === 'scrolling') {
     startScrollingCapture(area);
     return;
   }
-  if (frame.start === 'recording') {
+  if (choice.video) {
     startRecording(area);
     return;
   }
@@ -330,7 +362,7 @@ function confirmSelection() {
 /** Captures the whole monitor under the pointer (`'monitor'`) or every monitor as one image. */
 function captureFullScreen(which: 'monitor' | 'all') {
   if (!frame) return;
-  if (frame.start === 'recording') {
+  if (choice.video) {
     // A video shows one monitor.
     if (which === 'monitor') startRecording(null);
     return;
@@ -341,11 +373,11 @@ function captureFullScreen(which: 'monitor' | 'all') {
 
 function captureHoveredWindow(target: HoverTarget) {
   if (!frame) return;
-  if (scrollMode) {
+  if (choice.pick === 'scrolling') {
     startScrollingCapture(target.bounds);
     return;
   }
-  if (frame.start === 'recording') {
+  if (choice.video) {
     startRecording(target.bounds, target.window);
     return;
   }
@@ -369,41 +401,94 @@ function startRecording(area: DesktopRect | null, picked: number | null = null) 
 
 /** S: start scrolling capture of the adjustable selection, or switch scroll mode on or off. */
 function scrollKey() {
-  if (frame?.start === 'recording') return;
+  if (choice.video) return;
   if (mode.kind === 'adjusting' && selection) {
-    scrollMode = true;
+    choice = withPick(choice, 'scrolling');
     confirmSelection();
   } else if (mode.kind === 'idle') {
-    setScrollMode(!scrollMode);
+    setChoice(choice.pick === 'scrolling' ? withoutScrolling(choice) : withPick(choice, 'scrolling'));
   }
-}
-
-/** Scrolling captures and videos come from one monitor. */
-function oneMonitorOnly(): boolean {
-  return scrollMode || frame?.start === 'recording';
 }
 
 /** Where a selection may reach: every monitor, or only this one. */
 function selectionBounds(): DesktopRect {
-  return oneMonitorOnly() ? monitorRect() : frame!.desktop;
+  return needsOneMonitor(choice) ? monitorRect() : frame!.desktop;
 }
 
-function setScrollMode(on: boolean) {
-  scrollMode = on;
-  emit('overlay-scroll-mode', { from: windowLabel, on });
+/**
+ * Changes what is captured, here and on the other overlays. An adjustable selection stays
+ * where the new choice can use it: Window needs a click on a window instead, and a video or
+ * a scrolling capture gets the part on the monitor holding most of it.
+ */
+function setChoice(next: CaptureChoice, sound = recordSound) {
+  if (!frame) return;
+  choice = next;
+  recordSound = sound;
+  const message: SharedChoice = { from: windowLabel, sessionId: frame.sessionId, choice, sound };
+  emit('overlay-choice', message);
+  if (mode.kind === 'adjusting' && selection) {
+    if (choice.pick === 'window') {
+      stepBack(false);
+    } else if (needsOneMonitor(choice)) {
+      const monitor = monitorWithMostOf(frame.monitors, rectFromSelection(selection));
+      const clipped = monitor && clipSelection(selection, monitor);
+      if (clipped) {
+        selection = clipped;
+        shareSelection();
+      }
+    }
+  }
   requestRender();
+}
+
+/** A click on the capture bar. */
+function barAction(action: Exclude<BarAction, 'delay'>) {
+  if (!frame) return;
+  switch (action) {
+    case 'screenshot':
+    case 'video':
+      setChoice(withVideo(choice, action === 'video'));
+      break;
+    case 'any':
+    case 'window':
+    case 'scrolling':
+      setChoice(withPick(choice, action));
+      break;
+    case 'monitor':
+      captureFullScreen('monitor');
+      break;
+    case 'allMonitors':
+      captureFullScreen('all');
+      break;
+    case 'sound':
+      setChoice(choice, !recordSound);
+      invoke('set_record_sound', { sound: recordSound }).catch(console.error);
+      break;
+    case 'close':
+      cancelCapture();
+      break;
+  }
+}
+
+/** Closes the overlays; Rust counts down and opens them again with the same choice. */
+function delayCapture(seconds: number) {
+  if (!frame) return;
+  invoke('overlay_delay', { sessionId: frame.sessionId, start: startFromChoice(choice), seconds });
+  resetAfterCapture();
 }
 
 /** Esc and right-click: step back one level, or cancel when there is nothing to undo. */
 function stepBackOrCancel(ctrlHeld: boolean) {
-  if (mode.kind === 'watching') {
+  if (isDelayMenuOpen()) {
+    closeDelayMenu();
+  } else if (mode.kind === 'watching') {
     // Keys go to the focused overlay, which is not always the one being dragged on.
     // The overlay with the drag has to end it, or its next mouse move would go on.
     emit('overlay-step-back', windowLabel);
   } else if (mode.kind !== 'idle') {
     stepBack(ctrlHeld);
-  } else if (scrollMode && frame?.start !== 'scrolling') {
-    setScrollMode(false);
+  } else if (choice.beforeScrolling) {
+    setChoice(withoutScrolling(choice));
   } else {
     cancelCapture();
   }
@@ -466,6 +551,7 @@ function render() {
   if (!selection && mode.kind === 'idle' && pointer && pointerIsOnThisMonitor()) drawCrosshair(pointer);
 
   updateLoupe();
+  updateBar();
   updateHint();
 }
 
@@ -603,12 +689,29 @@ function colourAt(p: DesktopPoint): string {
   return `#${hex(framePixels[offset])}${hex(framePixels[offset + 1])}${hex(framePixels[offset + 2])}`.toUpperCase();
 }
 
+/** Shows the bar except during a drag. It moves to the bottom when it would cover a selection. */
+function updateBar() {
+  if (!frame || mode.kind === 'watching' || mode.kind === 'moving' || mode.kind === 'resizing') return hideBar();
+  if (mode.kind === 'drawing') {
+    if (mode.moved) hideBar();
+    return;
+  }
+  let atBottom = false;
+  if (selection) {
+    const reach = barReach() * framePixelsPerCssPixel();
+    const { x, y, width, height } = monitorRect();
+    const covered = (top: number) => clipSelection(selection!, { x, y: top, width, height: reach }) !== null;
+    atBottom = covered(y) && !covered(y + height - reach);
+  }
+  showBar(choice, recordSound, atBottom);
+}
+
 function updateHint() {
   const step =
     mode.kind === 'idle' ? 'choosing' : mode.kind === 'drawing' || mode.kind === 'watching' ? 'dragging' : 'adjusting';
-  hint.textContent = hintText({ step, scrolling: scrollMode, start: frame?.start ?? 'any' });
+  hint.textContent = hintText({ step, choice });
   // Step out of the way when the pointer comes near the hint.
-  hint.classList.toggle('at-bottom', pointerClient.y < 80);
+  hint.classList.toggle('at-bottom', pointerClient.y < 120);
 }
 
 // ---- Input ----
@@ -622,6 +725,10 @@ screenCanvas.addEventListener('pointerdown', (event) => {
     return;
   }
   if (event.button !== 0 || mode.kind === 'watching') return;
+  if (isDelayMenuOpen()) {
+    closeDelayMenu();
+    return;
+  }
   // Pointer capture keeps the moves coming when the mouse leaves this window, so a drag
   // can go on over another monitor.
   screenCanvas.setPointerCapture(event.pointerId);
@@ -662,12 +769,12 @@ screenCanvas.addEventListener('pointermove', (event) => {
       break;
     case 'drawing': {
       const distance = Math.hypot(event.clientX - mode.startClientX, event.clientY - mode.startClientY);
-      if (distance >= DRAG_THRESHOLD && !mode.moved && (frame.start !== 'window' || scrollMode)) {
+      if (distance >= DRAG_THRESHOLD && !mode.moved && choice.pick !== 'window') {
         mode.moved = true;
         hover = null; // a drag means a region, not the window under the pointer
         emit('overlay-hover', { from: windowLabel, target: null });
       }
-      if (mode.moved) selection = selectionBetween(mode.anchor, oneMonitorOnly() ? clampToRect(at, monitorRect()) : at);
+      if (mode.moved) selection = selectionBetween(mode.anchor, needsOneMonitor(choice) ? clampToRect(at, monitorRect()) : at);
       break;
     }
     case 'moving':
@@ -765,6 +872,10 @@ window.addEventListener('keydown', (event) => {
     captureFullScreen('all');
   } else if (plainKey && event.key.toLowerCase() === 's') {
     scrollKey();
+  } else if (plainKey && event.key.toLowerCase() === 'v') {
+    if (mode.kind === 'idle' || mode.kind === 'adjusting') setChoice(withVideo(choice, !choice.video));
+  } else if (event.target instanceof HTMLButtonElement) {
+    // Enter presses the button of the bar that Tab reached.
   } else if (event.key === 'Enter' && selection && mode.kind === 'adjusting') {
     event.preventDefault();
     confirmSelection();
@@ -784,10 +895,22 @@ await listen<{ from: string; target: HoverTarget | null }>('overlay-hover', (eve
 await listen<boolean>('overlay-ctrl', (event) => {
   if (pointer && mode.kind === 'idle') updateHover(event.payload);
 });
-await listen<{ from: string; on: boolean }>('overlay-scroll-mode', (event) => {
-  if (event.payload.from === windowLabel) return;
-  scrollMode = event.payload.on;
+await listen<SharedChoice>('overlay-choice', (event) => {
+  if (event.payload.from === windowLabel || event.payload.sessionId !== frame?.sessionId) return;
+  choice = event.payload.choice;
+  recordSound = event.payload.sound;
   requestRender();
+});
+installBar({
+  act: barAction,
+  delay: delayCapture,
+  // Nothing is highlighted or magnified while the pointer is on the bar.
+  pointerEntered: () => {
+    if (mode.kind !== 'idle') return;
+    setPointer(null);
+    updateHover(false);
+    requestRender();
+  },
 });
 await listen('overlay-session', () => loadSession());
 await loadSession();

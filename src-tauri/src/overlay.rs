@@ -14,7 +14,9 @@
 //!    (`overlay_confirm_window`), or takes a whole monitor or all of them
 //!    (`overlay_confirm_monitor`, `overlay_confirm_all`). The image is cut out of the
 //!    frozen frames and saved to the library, then the after-capture setting may copy it
-//!    or open it in the editor; `overlay_cancel` (Esc) throws the frames away.
+//!    or open it in the editor; `overlay_cancel` (Esc) throws the frames away. A delay
+//!    chosen in the capture bar (`overlay_delay`) does too, and starts again at step 1
+//!    after a countdown.
 //!
 //! Every overlay page gets the same window size as its monitor in physical pixels, so
 //! its canvas can map one canvas pixel to one captured pixel on any display scaling.
@@ -24,7 +26,7 @@ use image::RgbaImage;
 use crate::library::CaptureSource;
 use crate::window_list::{self, ScreenWindow};
 use crate::AppState;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -49,9 +51,9 @@ struct CaptureSession {
     shown: bool,
 }
 
-/// How the overlay starts. The hotkey always uses `Any`; the capture options panel can
-/// ask for the others.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+/// What the overlay's capture bar starts with; the user can change it there. The hotkey
+/// always uses `Any`; the capture options panel, the tray, and a delay ask for the others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum OverlayStart {
     /// Drag a region or click a window.
@@ -62,6 +64,8 @@ pub enum OverlayStart {
     Scrolling,
     /// Choose what to record as a video, on one monitor.
     Recording,
+    /// Click the window to record as a video.
+    RecordingWindow,
 }
 
 /// Which full-screen capture `capture_full_screen` takes.
@@ -102,6 +106,10 @@ pub struct OverlayFrame {
     /// Each overlay gets all of them, so a window spanning two monitors lights up on both.
     windows: Vec<ScreenWindow>,
     start: OverlayStart,
+    /// Whether videos are recorded with the computer's sound, for the switch in the bar.
+    record_sound: bool,
+    /// Every monitor in desktop pixels.
+    monitors: Vec<DesktopRect>,
 }
 
 /// Starts a capture: freezes the screens and opens the overlays. Runs on a background
@@ -330,6 +338,7 @@ pub fn frame_pixels(app: &AppHandle, session_id: u64, index: usize) -> Option<Ve
 #[tauri::command]
 pub fn overlay_session(window: WebviewWindow) -> Option<OverlayFrame> {
     let index = overlay_index(window.label())?;
+    let record_sound = window.state::<AppState>().settings.lock().unwrap().capture_options.record_sound;
     let session = window.state::<OverlayState>().inner().session.lock().unwrap();
     let session = session.as_ref()?;
     let monitor = session.monitors.get(index)?;
@@ -344,6 +353,8 @@ pub fn overlay_session(window: WebviewWindow) -> Option<OverlayFrame> {
         frame_url: crate::protocol::url(&format!("frame/{}/{index}", session.id)),
         windows: session.windows.clone(),
         start: session.start,
+        record_sound,
+        monitors: session.monitors.iter().map(FrozenMonitor::bounds).collect(),
     })
 }
 
@@ -585,6 +596,15 @@ pub fn overlay_record(window: WebviewWindow, session_id: u64, area: Option<Deskt
 
 fn pixel_at(position: PhysicalPosition<f64>) -> DesktopRect {
     DesktopRect { x: position.x as i32, y: position.y as i32, width: 1, height: 1 }
+}
+
+/// Closes the overlays, counts down, and opens them again on a newly frozen screen.
+/// `start` is what the capture bar shows now, so the choice survives the delay.
+#[tauri::command]
+pub fn overlay_delay(app: AppHandle, session_id: u64, start: OverlayStart, seconds: u32) {
+    if finish_session(&app, session_id).is_some() {
+        crate::capture_options::open_overlay_after_delay(&app, start, seconds);
+    }
 }
 
 #[tauri::command]
