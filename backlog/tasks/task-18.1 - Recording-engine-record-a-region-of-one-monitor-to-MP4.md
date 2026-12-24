@@ -1,11 +1,11 @@
 ---
 id: TASK-18.1
 title: 'Recording engine: record a region of one monitor to MP4'
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-14T23:58:20Z'
-updated_date: '2026-12-23T23:21:53Z'
+updated_date: '2026-12-24T00:53:41Z'
 labels:
   - video
 milestone: m-5
@@ -28,7 +28,7 @@ First building block of video recording (TASK-18, decision-2). A Rust module rec
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A recording of a region, a whole monitor, and a region on the 150% monitor plays back in WebView2 at the right size, with the right content and duration
+- [x] #1 A recording of a region, a whole monitor, and a region on the 150% monitor plays back in WebView2 at the right size, with the right content and duration
 - [x] #2 Video is H.264 at a constant 30 fps (frames repeat while the screen is still) in an .mp4 file; with sound on, AAC system sound stays in step with the picture, including stretches of silence
 - [x] #3 The file is written as fragmented MP4: after the process is killed mid-recording, the part before the last fragment still plays
 - [x] #4 The mouse pointer is in the video by default and can be turned off; no yellow capture border shows on screen
@@ -62,4 +62,12 @@ Decisions: smallest area 48x48 (the encoder refuses 32); an odd size loses one p
 Open: AC 1 at 150%; AC 2 with moving content; AC 4 pointer moving and border by eye; AC 6 without a sound device.
 
 2026-12-24, live: moving page and pointer recorded in step (picture about 70 ms and tones about 30 ms after the event, no drift). Found and fixed: the first frames were over a second old, because the capture started before the encoder opened. Border proven absent in a desktop-duplication grab (control with border turned the edge red). Without a sound device the start fails with a reason; losing it mid-recording continues in silence and is reported. Only AC 1 at 150% is open.
+
+2026-12-24, second session: with DISPLAY1 at 150% and DISPLAY4 at 100%, area, window and whole-monitor recordings have the right size and place against GDI grabs. Found and fixed: videos 577 to 719 lines high played with wrong colours (11 levels off on average, up to 32), because Windows changes its colour formula at 577 lines and players at 720. Now 1 to 3 levels at all eight sizes tried, hardware and software. Recordings made before the fix keep the wrong colours. When writing fails, the first reason is reported instead of the failed finish.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The engine in src-tauri/src/recording/ records an area of one monitor to a crash-safe MP4: constant 30 fps H.264, optional system sound in step with the picture, pointer on or off, hardware encoder with software fallback, clear errors. Checked at 100% and 150% scaling against screen grabs and in the WebView2 engine; timing and sound placement have unit tests.
+<!-- SECTION:FINAL_SUMMARY:END -->

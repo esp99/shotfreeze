@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-14T23:59:44Z'
-updated_date: '2026-12-24T00:08:43Z'
+updated_date: '2026-12-24T00:53:42Z'
 labels:
   - video
   - capture
@@ -28,7 +28,7 @@ Users need a way to choose what to record and to stop it (TASK-18, decision-2). 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Video recording can be started from the capture options panel and from the tray menu; the overlay then selects a region, a window or a monitor, limited to one monitor
+- [x] #1 Video recording can be started from the capture options panel and from the tray menu; the overlay then selects a region, a window or a monitor, limited to one monitor
 - [x] #2 A short countdown precedes recording; while recording, a small bar next to the area shows elapsed time, a sound toggle state, Stop and Cancel, and never appears in the video
 - [x] #3 Stop (bar, the capture hotkey, or Esc when the bar has focus) saves the recording to the library and opens it in the viewer; Cancel deletes it
 - [ ] #4 The area being recorded is outlined on screen without the outline appearing in the video
@@ -52,4 +52,6 @@ Users need a way to choose what to record and to stop it (TASK-18, decision-2). 
 <!-- SECTION:NOTES:BEGIN -->
 2026-12-24, live at 100% on both monitors: area, window click and F; sound switch in the countdown; Stop, hotkey, Esc in the bar, Cancel with a second click (deletes), Cancel in the countdown; New capture refused with a note; tray Quit saved a running recording; outline and bar not in the videos. Decisions: the hotkey during the countdown cancels; the sound choice is remembered; the computer stays awake while recording.
 Open: AC 1 Record video in the tray menu was not clicked; AC 4 the owner should see the outline (it cannot be photographed); write ended_early and sound_problem to the log, now they only show on the bar.
+
+2026-12-24, second session: Record video in the tray menu opens the overlay in recording mode. Why a recording ended early, lost sound, and failed writing are now in the log. The log is only visible when the app is started from a terminal: the release has no log file. At 150% the bar (660x78) and outline sit in the right place. Open: AC 4, the owner should look at the outline.
 <!-- SECTION:NOTES:END -->
