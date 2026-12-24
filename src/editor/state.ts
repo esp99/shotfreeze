@@ -7,7 +7,7 @@ import { effectiveCrop, fullImageBox } from './crop.ts';
 import type { BoxHandle, Handle } from './geometry.ts';
 import { type History, createHistory } from './history.ts';
 import * as labelTools from './label-tools.ts';
-import { type Annotation, type Box, DEFAULT_STYLE, type EditsDocument, type Point, type Style, emptyDocument, styleFor } from './model.ts';
+import { type Annotation, type Box, DEFAULT_STYLE, type EditsDocument, type Point, type Style, emptyDocument, sameDocument, styleFor } from './model.ts';
 import type { QuickStyle } from './quick-styles.ts';
 import { annotationsWithIds } from './selection.ts';
 import type { Size, Viewport } from './viewport.ts';
@@ -50,6 +50,9 @@ interface EditorState {
   imageSize: Size;
   /** Committed documents for undo and redo. Changed by edits.ts (and set on load). */
   history: History<EditsDocument>;
+  /** The document as it was when the window opened, to tell whether anything was changed
+   * since. Set by lifecycle.ts. */
+  opened: EditsDocument;
   /** An edit in progress (dragging, picking a colour). Shown, but not yet an undo step.
    * Set by pointer.ts and toolbar.ts while editing; cleared by edits.ts on commit. */
   draft: EditsDocument | null;
@@ -93,11 +96,14 @@ interface EditorState {
   textEdit: labelTools.TextEdit | null;
 }
 
+const untouched = emptyDocument();
+
 export const state: EditorState = {
   captureId: '',
   image: null,
   imageSize: { width: 1, height: 1 },
-  history: createHistory(emptyDocument()),
+  history: createHistory(untouched),
+  opened: untouched,
   draft: null,
   selectedIds: [],
   tool: 'select',
@@ -116,6 +122,8 @@ export const state: EditorState = {
 
 /** The document as shown: the draft or the latest committed one, with the text being typed. */
 export const currentDocument = () => labelTools.withTextEdit(state.draft ?? state.history.present, state.textEdit);
+/** Whether the image differs from when the window opened. Undoing everything counts as unchanged. */
+export const isChanged = () => !sameDocument(currentDocument(), state.opened);
 /** The style the tool drawing `kind` gives its next annotation. */
 export const toolStyle = (kind: string): Style => state.toolStyles[kind] ?? styleFor(kind, state.defaultStyle);
 /** The selected annotations as shown, in the order they were selected. */

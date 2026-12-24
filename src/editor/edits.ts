@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { AutoSaver } from './autosave.ts';
 import { showSaveState } from './dom.ts';
 import { amend, canRedo, canUndo, commit, redo, undo } from './history.ts';
-import { type EditsDocument, type EditsFile, findAnnotation, serializeEdits } from './model.ts';
+import { type EditsDocument, type EditsFile, findAnnotation, sameDocument, serializeEdits } from './model.ts';
 import { moveAnnotations, removeAnnotations } from './selection.ts';
 import { appliedCrop, state } from './state.ts';
 import { updateControls } from './toolbar.ts';
@@ -22,7 +22,7 @@ export const saver = new AutoSaver<EditsFile>({
 export function commitEdit(next: EditsDocument) {
   state.draft = null;
   // A click without dragging, or re-picking the same colour, is not an edit.
-  if (JSON.stringify(next) === JSON.stringify(state.history.present)) {
+  if (sameDocument(next, state.history.present)) {
     requestRender();
     return;
   }

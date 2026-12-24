@@ -123,6 +123,10 @@
     Neither changes the stored capture.
     Exports can't be saved inside the library folder.
   - Scroll, **Space**+drag, or middle-drag to pan; **Ctrl**+scroll, **Ctrl+0** (fit), and **Ctrl+1** (100%) zoom.
+  - **Esc** goes one step back: it finishes a text, leaves the Crop tool, or drops the selection.
+    With nothing left to drop it closes the editor.
+    If you changed the image since you opened it, it asks first: **Close** (Enter) or **Keep editing** (Esc). The changes are saved either way.
+    A copy that is still running is finished before the window closes.
   - Edits save automatically and stay editable; the original image is never changed.
     **Quit** in the tray menu first saves every open editor, including text still being typed (it waits at most a few seconds).
     Each tool's last look and the saved quick styles are remembered in `settings.json`, the font size in the editor's local storage.

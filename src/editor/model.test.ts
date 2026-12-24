@@ -14,6 +14,7 @@ import {
   replaceAnnotation,
   isBoxKind,
   restyleAnnotation,
+  sameDocument,
   sameStyle,
   sanitizeStyle,
   serializeEdits,
@@ -47,6 +48,14 @@ test('edits survive a save and reload as the same editable objects', () => {
   // Round-trip through JSON text, exactly as edits.json is written and read.
   const reloaded = parseEdits(JSON.parse(JSON.stringify(serializeEdits(document))));
   assert.deepEqual(reloaded, { ok: true, document, skipped: 0 });
+});
+
+test('a document is the same after a change is taken back, and not after a move or a crop', () => {
+  const document = { annotations: [rectangle, arrow] };
+  assert.ok(sameDocument(document, { annotations: [{ ...rectangle }, { ...arrow }] }));
+  assert.ok(!sameDocument(document, { annotations: [{ ...rectangle, x: 11 }, arrow] }));
+  assert.ok(!sameDocument(document, { annotations: [arrow, rectangle] }));
+  assert.ok(!sameDocument(document, setCrop(document, { x: 0, y: 0, width: 5, height: 5 })));
 });
 
 test('edits.json carries a version and image-pixel coordinates', () => {

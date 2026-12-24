@@ -150,6 +150,15 @@
       <button type="button" id="zoom-fit" class="icon-button" title="Fit to window (Ctrl+0)">Fit</button>
       <button type="button" id="zoom-actual" class="icon-button" title="Actual size, one image pixel per screen pixel (Ctrl+1)">100%</button>
     </footer>
+    <!-- Esc after changes asks here (src/editor/leave.ts). -->
+    <dialog id="leave-dialog" aria-labelledby="leave-title">
+      <h2 id="leave-title">Close this image?</h2>
+      <p>Your changes are saved automatically. You can open the image again and go on editing.</p>
+      <form method="dialog">
+        <button type="submit" value="stay" class="icon-button bordered">Keep editing</button>
+        <button type="submit" value="close" class="icon-button primary" autofocus>Close</button>
+      </form>
+    </dialog>
     <script type="module" src="/src/editor.ts"></script>
   </body>
 </html>

@@ -22,7 +22,7 @@ Then:
 ## Driving the app
 
 - `window.__TAURI_INTERNALS__.invoke('open_capture', { id })` from the main page opens an editor.
-- Close windows with `WM_CLOSE`, as the title bar does; a page may not close its own window.
+- Close windows with `WM_CLOSE`, as the title bar does; apart from editors (Esc), a page may not close its own window.
 - A simulated key press (`keybd_event` from PowerShell) reaches the app's hotkey. `RegisterHotKey` called from a sandboxed shell may not see the app's registrations, so don't use it to probe for conflicts.
 - The tray icon sits in the hidden-icons area; UI Automation finds it by the name "Shotfreeze". Starting the exe a second time brings the main window forward.
 - Scripts that read window positions must set per-monitor DPI awareness to get physical pixels.

@@ -91,6 +91,7 @@ export async function openCapture(id: string) {
   const parsed = parseEdits(rawEdits);
   if (parsed.ok) {
     state.history = createHistory(parsed.document);
+    state.opened = parsed.document;
     if (parsed.skipped > 0) {
       showError(`${parsed.skipped} saved annotation(s) could not be read and will be dropped when this capture is edited.`);
     }

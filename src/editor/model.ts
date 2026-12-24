@@ -241,6 +241,11 @@ export function emptyDocument(): EditsDocument {
   return { annotations: [] };
 }
 
+/** Whether two documents look the same: the same annotations in the same order, and the same crop. */
+export function sameDocument(a: EditsDocument, b: EditsDocument): boolean {
+  return a === b || JSON.stringify(a) === JSON.stringify(b);
+}
+
 export function newAnnotationId(): string {
   return globalThis.crypto.randomUUID();
 }

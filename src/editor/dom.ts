@@ -63,6 +63,8 @@ export const ui = {
   exportButton: element<HTMLButtonElement>('#export-png'),
   fontSizeSelect: element<HTMLSelectElement>('#font-size'),
   textFieldElement: element<HTMLTextAreaElement>('#text-field'),
+  /** Asks before Esc closes an image that was changed (leave.ts). */
+  leaveDialog: element<HTMLDialogElement>('#leave-dialog'),
 };
 
 export function showError(error: unknown) {
