@@ -4,7 +4,9 @@ import { listen } from '@tauri-apps/api/event';
 import { type CaptureMetadata, describeSource, readVideoDuration } from './captures';
 import { showContextMenu } from './context-menu';
 import { formatDuration } from './duration.ts';
+import { exportAsGif } from './gif-export.ts';
 import { type StaleThumbnail, ThumbnailUpdater } from './thumbnails';
+import { fitted, frameCount, type Trim } from './viewer/trim.ts';
 
 interface HotkeyStatus {
   shortcut: string;
@@ -188,6 +190,16 @@ function createCard(capture: CaptureMetadata): HTMLLIElement {
     invoke<string>('copy_capture_path', { id: capture.id }).then((path) => showNotice(`Copied ${path}`));
   const showInFolder = () => invoke('reveal_capture', { id: capture.id }).catch(showCaptureError);
 
+  /** Exports the part of a recording that is kept, as in the viewer. */
+  const exportGif = async () => {
+    // Asked for again, because the length of an unfinished recording is found out later.
+    const { durationMs } = await invoke<CaptureMetadata>('get_capture', { id: capture.id });
+    if (durationMs === undefined) throw new Error('This recording cannot be exported, because it cannot be played.');
+    const trim = fitted(await invoke<Trim | null>('load_trim', { id: capture.id }), frameCount(durationMs / 1000));
+    const path = await exportAsGif(capture.id, trim);
+    if (path) showNotice(`Exported ${path}`);
+  };
+
   const open = document.createElement('button');
   open.type = 'button';
   open.className = 'thumbnail';
@@ -245,7 +257,7 @@ function createCard(capture: CaptureMetadata): HTMLLIElement {
     }
     showContextMenu(x, y, [
       { label: openLabel, run: () => void openCapture() },
-      ...(isRecording ? [] : [copyImageItem]),
+      ...(isRecording ? [{ label: 'Export as GIF…', run: () => void exportGif().catch(showCaptureError) }] : [copyImageItem]),
       { label: 'Copy file path', run: () => void copyPath().catch(showCaptureError) },
       { label: 'Show in folder', run: () => void showInFolder() },
       { label: 'Delete', danger: true, run: (item) => (armOrDelete(item, capture.id) ? undefined : 'keep-open') },

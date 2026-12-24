@@ -5,6 +5,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { CaptureMetadata } from './captures.ts';
+import { exportAsGif } from './gif-export.ts';
 import {
   boundaryAtPosition, everything, fitted, formatFrameTime, FRAMES_PER_SECOND, frameAt, frameAtPosition, frameCount,
   isTrimmed, playFrom, positionOf, seekTime, type Trim, withLast, withStart,
@@ -21,6 +22,7 @@ const endHandle = element<HTMLDivElement>('end-handle');
 const playButton = element<HTMLButtonElement>('play');
 const resetButton = element<HTMLButtonElement>('reset');
 const exportButton = element<HTMLButtonElement>('export');
+const exportGifButton = element<HTMLButtonElement>('export-gif');
 const time = element<HTMLSpanElement>('time');
 const message = element<HTMLSpanElement>('message');
 
@@ -53,6 +55,7 @@ function render() {
   playButton.textContent = video.paused ? 'Play' : 'Pause';
   resetButton.disabled = !trimmed;
   exportButton.textContent = exporting ? 'Cancel export' : 'Export…';
+  exportGifButton.disabled = exporting;
   timeline.setAttribute('aria-valuemax', String(count - 1));
   timeline.setAttribute('aria-valuenow', String(frame));
   timeline.setAttribute('aria-valuetext', formatFrameTime(frame));
@@ -177,6 +180,14 @@ async function exportOrCancel() {
   }
 }
 
+async function exportGif() {
+  if (exporting) return;
+  video.pause();
+  say('');
+  const path = await exportAsGif(id, trim);
+  say(path ? `Exported ${path}` : 'Not exported');
+}
+
 playButton.addEventListener('click', () => void togglePlay());
 element('set-start').addEventListener('click', startHere);
 element('set-end').addEventListener('click', endHere);
@@ -184,6 +195,7 @@ resetButton.addEventListener('click', () => {
   setTrim(everything(count));
   saveTrim();
 });
+exportGifButton.addEventListener('click', () => void exportGif().catch(fail));
 exportButton.addEventListener('click', () => void exportOrCancel());
 element('copy-path').addEventListener('click', () =>
   invoke<string>('copy_capture_path', { id }).then((path) => say(`Copied ${path}`)).catch(fail),

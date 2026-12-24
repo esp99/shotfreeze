@@ -2,12 +2,13 @@
 //!
 //! Like editors, each open recording has its own window, labelled `viewer-<capture id>`.
 //! The page is `viewer.html` (`src/viewer.ts`). Trimming only stores which frames to keep
-//! (`trim.json`); **Export** writes them to a new MP4 (`recording/trim.rs`) while the page
+//! (`trim.json`); **Export** writes them to a new MP4 (`recording/trim.rs`) or GIF
+//! (`recording/gif.rs`, also offered in the library) while the page
 //! shows the progress.
 
 use crate::export::{is_inside_folder, with_extension};
 use crate::library::CaptureMetadata;
-use crate::recording::{self, FrameRange};
+use crate::recording::{self, FrameRange, GifOptions};
 use crate::AppState;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -129,21 +130,66 @@ pub async fn export_recording(
     id: String,
     range: FrameRange,
 ) -> Result<Option<String>, String> {
+    export(&app, &window, &id, &MP4, move |input, output, progress| {
+        Ok(recording::export_range(input, output, range, progress)?.is_some())
+    })
+}
+
+/// Like `export_recording`, but as an animated GIF. The library window uses it too.
+#[tauri::command]
+pub async fn export_recording_as_gif(
+    app: AppHandle,
+    window: WebviewWindow,
+    id: String,
+    range: FrameRange,
+    options: GifOptions,
+) -> Result<Option<String>, String> {
+    export(&app, &window, &id, &GIF, move |input, output, progress| {
+        recording::export_gif(input, output, range, options, progress)
+    })
+}
+
+/// A kind of file that recordings can be exported to.
+struct ExportFormat {
+    extension: &'static str,
+    dialog_title: &'static str,
+    description: &'static str,
+}
+
+const MP4: ExportFormat = ExportFormat { extension: "mp4", dialog_title: "Export as MP4", description: "MP4 video" };
+const GIF: ExportFormat = ExportFormat { extension: "gif", dialog_title: "Export as GIF", description: "Animated GIF" };
+
+/// Gets a number from 0 to 1 now and then. The export stops when it returns false.
+type Progress<'a> = &'a mut dyn FnMut(f64) -> bool;
+
+/// Asks where to save and lets `write` (input, output, progress) make the file. `write`
+/// returns false when it was stopped.
+fn export<W>(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    id: &str,
+    format: &'static ExportFormat,
+    write: W,
+) -> Result<Option<String>, String>
+where
+    W: FnOnce(&Path, &Path, Progress) -> Result<bool, String> + Send + 'static,
+{
     let library = &app.state::<AppState>().library;
-    let recording = library.get_capture(&id)?;
-    let input = library.original_path(&id)?;
+    let recording = library.get_capture(id)?;
+    let input = library.original_path(id)?;
     // Registered before the dialog opens, so Cancel works from the first moment.
-    let running = RunningExport::register(&app, &id)?;
+    let running = RunningExport::register(app, id)?;
     let chosen = app
         .dialog()
         .file()
-        .set_parent(&window)
-        .set_title("Export as MP4")
-        .set_file_name(format!("Recording {}.mp4", recording.captured_at.format("%Y-%m-%d %H%M%S")))
-        .add_filter("MP4 video", &["mp4"])
+        .set_parent(window)
+        .set_title(format.dialog_title)
+        .set_file_name(format!("Recording {}.{}", recording.captured_at.format("%Y-%m-%d %H%M%S"), format.extension))
+        .add_filter(format.description, &[format.extension])
         .blocking_save_file();
     let Some(chosen) = chosen else { return Ok(None) };
-    let output = with_extension(chosen.into_path().map_err(|e| format!("Could not use that location: {e}"))?, "mp4");
+    let output = chosen.into_path().map_err(|e| format!("Could not use that location: {e}"))?;
+    let output = with_extension(output, format.extension);
     if is_inside_folder(&output, library.root()) {
         return Err("Exports can't be saved inside the capture library. Pick another folder.".into());
     }
@@ -153,9 +199,11 @@ pub async fn export_recording(
     let progress_app = app.clone();
     // On its own thread, because Windows' media functions are set up per thread.
     let written = std::thread::spawn(move || {
-        export_to(&input, &output, range, |done| {
-            let _ = progress_app.emit_to(&label, "export-progress", done);
-            !stop.load(Ordering::Relaxed)
+        export_to(&output, format.extension, |unfinished| {
+            write(&input, unfinished, &mut |done| {
+                let _ = progress_app.emit_to(&label, "export-progress", done);
+                !stop.load(Ordering::Relaxed)
+            })
         })
     })
     .join()
@@ -164,23 +212,23 @@ pub async fn export_recording(
 }
 
 /// Exports to a temporary file next to `output` and renames it when it is complete, so a
-/// stopped export never leaves half a video or damages a file being replaced.
+/// stopped export never leaves half a file or damages one being replaced. `write` gets the
+/// temporary path and returns false when it was stopped.
 fn export_to(
-    input: &Path,
     output: &Path,
-    range: FrameRange,
-    progress: impl FnMut(f64) -> bool,
+    extension: &str,
+    write: impl FnOnce(&Path) -> Result<bool, String>,
 ) -> Result<Option<PathBuf>, String> {
     let folder = output.parent().unwrap_or(Path::new("."));
     let could_not_save = |e: std::io::Error| format!("Could not save {}: {e}", output.display());
     let unfinished = tempfile::Builder::new()
         .prefix(".snapshot-export-")
-        .suffix(".mp4")
+        .suffix(&format!(".{extension}"))
         .tempfile_in(folder)
         .map_err(could_not_save)?
         // Closes the file but still deletes it when this function ends early.
         .into_temp_path();
-    if recording::export_range(input, &unfinished, range, progress)?.is_none() {
+    if !write(&unfinished)? {
         return Ok(None);
     }
     unfinished.persist(output).map_err(|e| could_not_save(e.error))?;

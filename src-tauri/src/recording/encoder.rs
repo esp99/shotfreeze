@@ -17,7 +17,7 @@ const FRAMES_PER_KEYFRAME: u32 = 2 * FRAMES_PER_SECOND;
 /// below it with the older one (BT.601). Players, WebView2 among them, go by the height even
 /// when the file says otherwise. Windows itself changes over at 577 lines, so recordings in
 /// between would play in slightly wrong colours.
-const HD_HEIGHT: u32 = 720;
+pub(super) const HD_HEIGHT: u32 = 720;
 
 /// The form in which pictures reach the encoder.
 #[derive(Clone, Copy)]

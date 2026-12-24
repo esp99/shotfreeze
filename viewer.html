@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <title>Recording</title>
     <link rel="stylesheet" href="/src/viewer.css" />
+    <link rel="stylesheet" href="/src/gif-export.css" />
   </head>
   <body>
     <div id="stage"><video id="video" preload="auto"></video></div>
@@ -24,6 +25,7 @@
       <span id="message" role="status"></span>
       <button id="copy-path" type="button">Copy file path</button>
       <button id="reveal" type="button">Show in folder</button>
+      <button id="export-gif" type="button" title="Save as an animated GIF">Export GIF…</button>
       <button id="export" type="button" class="primary" title="Save as a new MP4 (Ctrl+S)">Export…</button>
     </footer>
     <script type="module" src="/src/viewer.ts"></script>

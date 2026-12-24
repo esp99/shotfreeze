@@ -340,6 +340,7 @@ fn main() {
             viewer::load_trim,
             viewer::save_trim,
             viewer::export_recording,
+            viewer::export_recording_as_gif,
             viewer::cancel_export,
             record_session::record_status,
             record_session::record_request,

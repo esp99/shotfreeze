@@ -11,11 +11,14 @@
 //! 4. `encoder.rs` turns both into H.264 and AAC and writes the file in pieces, so that a
 //!    crash only loses the last seconds.
 //!
-//! `trim.rs` exports a part of a finished recording with the same encoder.
+//! `trim.rs` exports a part of a finished recording with the same encoder, and `gif.rs` as
+//! an animated GIF.
 //!
 //! `examples/record_region.rs` runs the engine from the command line.
 
 mod encoder;
+mod gif;
+mod palette;
 mod screen;
 mod sound;
 mod timing;
@@ -38,6 +41,7 @@ use windows::Win32::System::Power::{
 };
 
 use crate::capture::DesktopRect;
+pub use gif::{export_gif, GifOptions};
 use encoder::{Container, Encoder, PictureFormat};
 use screen::ScreenSource;
 use sound::Listener;

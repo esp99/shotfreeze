@@ -27,7 +27,7 @@ Prototype (prototypes/video-recording, 2026-12-15): WGC on one monitor, crop on 
 ## Consequences
 
 <!-- SECTION:CONSEQUENCES:BEGIN -->
-No new dependencies or binaries; GIF or other formats need their own encoder later. The protocol must serve byte ranges for seeking. The original recording is never modified, like original.png. Recording across two monitors, per-window recording that follows a moving window, and pause need extra work and are left out of the first version. Software encoding of large regions may drop frames on machines without a GPU encoder; the recorder must report that rather than fail silently.
+No new dependencies or binaries; GIF export uses the encoder in Windows (Windows Imaging Component), but the app chooses the 256 colours itself, because Windows' own choice is coarse; other formats need their own encoder later. The protocol must serve byte ranges for seeking. The original recording is never modified, like original.png. Recording across two monitors, per-window recording that follows a moving window, and pause need extra work and are left out of the first version. Software encoding of large regions may drop frames on machines without a GPU encoder; the recorder must report that rather than fail silently.
 <!-- SECTION:CONSEQUENCES:END -->
 
 ## Alternatives

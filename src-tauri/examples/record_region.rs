@@ -6,6 +6,9 @@
 //!
 //! `record_region trim <recording.mp4> <out.mp4> <first frame> <end frame>` exports a part.
 //!
+//! `record_region gif <recording.mp4> <out.gif> <first frame> <end frame> <frames per second> <max width>`
+//! exports a part as an animated GIF.
+//!
 //! The rectangle is in physical desktop pixels and must lie on one monitor.
 
 #[allow(dead_code)]
@@ -25,6 +28,9 @@ fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|argument| argument == "trim") && args.len() == 5 {
         return trim(&args[1..]);
+    }
+    if args.first().is_some_and(|argument| argument == "gif") && args.len() == 7 {
+        return gif(&args[1..]);
     }
     if args.len() < 6 {
         return Err("usage: record_region <left> <top> <width> <height> <seconds> <out.mp4> [--sound] [--microphone] [--no-cursor] [--software]".into());
@@ -75,6 +81,18 @@ fn trim(args: &[String]) -> Result<(), String> {
     let started = Instant::now();
     let length = recording::export_range(args[0].as_ref(), args[1].as_ref(), range, |_| true)?;
     println!("exported {length:?} in {:?}", started.elapsed());
+    Ok(())
+}
+
+/// `gif <recording.mp4> <out.gif> <first frame> <end frame> <frames per second> <max width>`
+fn gif(args: &[String]) -> Result<(), String> {
+    let number = |index: usize| args[index].parse::<u32>().map_err(|e| format!("{}: {e}", args[index]));
+    let range = recording::FrameRange { start: number(2)? as u64, end: number(3)? as u64 };
+    let options = recording::GifOptions { frames_per_second: number(4)?, max_width: Some(number(5)?) };
+    let started = Instant::now();
+    recording::export_gif(args[0].as_ref(), args[1].as_ref(), range, options, |_| true)?;
+    let bytes = std::fs::metadata(&args[1]).map_err(|e| e.to_string())?.len();
+    println!("exported {bytes} bytes in {:?}", started.elapsed());
     Ok(())
 }
 

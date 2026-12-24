@@ -26,7 +26,7 @@ Then:
 - A simulated key press (`keybd_event` from PowerShell) reaches the app's hotkey. `RegisterHotKey` called from a sandboxed shell may not see the app's registrations, so don't use it to probe for conflicts.
 - The tray icon sits in the hidden-icons area; UI Automation finds it by the name "Shotfreeze". Starting the exe a second time brings the main window forward.
 - Scripts that read window positions must set per-monitor DPI awareness to get physical pixels.
-- The export Save dialog is a child of the editor window in UI Automation, and its File name box was not found by name or id. WScript `SendKeys` (Alt+N, type the path, Enter) reaches it but dropped characters from a long path; use a short path or ask the owner to save.
+- The export Save dialog is a child of the editor window in UI Automation, and its File name box was not found by name or id. WScript `SendKeys` (Alt+N, type the path, Enter) reaches it but dropped characters from a long path; use a short path or ask the owner to save. Window messages are more reliable: set the text of the dialog's `Edit` field, then send it the command of its Save button. The question about replacing a file needs `BM_CLICK` on its Yes button.
 
 ## Making a capture fail
 

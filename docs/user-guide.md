@@ -146,8 +146,14 @@
   - **Export…** (Ctrl+S) saves the kept part as a new MP4, exact to the picture.
     It is encoded again, which takes a moment and can be cancelled; closing the viewer cancels it too.
     Exports can't be saved inside the library folder.
-    **Copy file path** and **Show in folder** give the original recording, uncut.
+  - **Export GIF…** saves the kept part as an animated GIF, for places that do not play videos.
+    Choose how many pictures per second (5, 10, or 15) and how wide it may be; the choice is remembered.
+    A GIF has no sound and at most 256 colours per picture, and plays again and again.
+    It gets large quickly: 10 seconds of a text window at 800 × 600 with 10 pictures per second take about 2 MB, and much more when most of the picture moves.
+    **Cancel** or Esc stops the export.
+  - **Copy file path** and **Show in folder** give the original recording, uncut.
 - In the library, recordings show their length on the thumbnail. They have no **Copy image**, because a video cannot be put on the clipboard as a picture; **Copy path** gives the path of the MP4.
+  **Export as GIF…** in the right-click menu saves a recording as an animated GIF without opening it, with the same choices as in the viewer and only the part that was kept there.
 - In the library, click a thumbnail to open the capture.
   Thumbnails of edited captures show the annotations and the crop, a moment after the editor saves them; removing every edit brings back the plain thumbnail.
   Edits saved while the app quits show from the next start.

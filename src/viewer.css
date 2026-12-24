@@ -87,7 +87,7 @@ footer {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 6px 18px 12px;
+  padding: 6px 18px 4px;
 }
 
 #play {
@@ -99,9 +99,15 @@ footer {
   font-variant-numeric: tabular-nums;
 }
 
+/* The buttons after this one go to the right. */
+#reset {
+  margin-right: auto;
+}
+
+/* On a line of its own below the buttons, because paths are long. Without text it has no height. */
 #message {
-  flex: 1;
-  min-width: 80px;
+  order: 1;
+  flex-basis: 100%;
   color: #59636e;
   overflow-wrap: anywhere;
   user-select: text;

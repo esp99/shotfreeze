@@ -16,7 +16,7 @@ use super::{explain, remove_failed_file, screen, MediaLibraries};
 
 /// "Whichever stream comes next in the file", and the first stream of each kind.
 const NEXT_SAMPLE: u32 = MF_SOURCE_READER_ANY_STREAM.0 as u32;
-const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+pub(super) const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 const SOUND: u32 = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
 
 /// Which frames to keep: from `start` up to but not including `end`.
@@ -76,14 +76,7 @@ fn copy_range(
     let encoder =
         Encoder::create(&device, output, size, PictureFormat::Decoded, Container::Plain, with_sound, hardware)?;
 
-    // Jumps to the last complete picture before the start. If the file does not allow
-    // that, everything before the start is read and skipped, which only takes longer.
-    // SAFETY: plain COM calls on objects this function owns.
-    unsafe {
-        if let Err(error) = reader.SetCurrentPosition(&windows::core::GUID::zeroed(), &PROPVARIANT::from(start)) {
-            eprintln!("Reading the recording from its beginning: {error}");
-        }
-    }
+    seek(&reader, start);
     let mut sound = SoundCutter::new(sound_position(start), sound_position(end));
     let (mut video_done, mut sound_done) = (false, !with_sound);
     let mut last_frame = None;
@@ -147,7 +140,7 @@ fn open_reader(input: &Path, device: &windows::Win32::Graphics::Direct3D11::ID3D
     }
 }
 
-fn video_size(reader: &IMFSourceReader) -> Result<(u32, u32)> {
+pub(super) fn video_size(reader: &IMFSourceReader) -> Result<(u32, u32)> {
     // The type in the file, not the decoder's, whose height can be rounded up.
     // SAFETY: plain COM calls.
     let size = unsafe { reader.GetNativeMediaType(VIDEO, 0)?.GetUINT64(&MF_MT_FRAME_SIZE)? };
@@ -169,6 +162,17 @@ fn decode_sound(reader: &IMFSourceReader) -> Result<bool> {
         samples.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
         reader.SetCurrentMediaType(SOUND, None, &samples)?;
         Ok(true)
+    }
+}
+
+/// Jumps to the last complete picture before `start`. If the file does not allow that,
+/// everything before the start is read and skipped by the caller, which only takes longer.
+pub(super) fn seek(reader: &IMFSourceReader, start: i64) {
+    // SAFETY: a plain COM call; the value outlives it.
+    unsafe {
+        if let Err(error) = reader.SetCurrentPosition(&windows::core::GUID::zeroed(), &PROPVARIANT::from(start)) {
+            eprintln!("Reading the recording from its beginning: {error}");
+        }
     }
 }
 

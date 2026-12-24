@@ -15,14 +15,14 @@
 - `src-tauri/src/scroll_stitch.rs` stitches the frames of a scrolling capture into one tall image (`ScrollStitcher`): finds how far the content moved between frames, keeps fixed headers and footers once, reports the end of the content, and says when a frame lies above the last one or fits nowhere.
   It refuses doubtful matches, because in a list of numbered files every row looks alike.
   Pure pixel logic with unit tests on made-up frames.
-- `src-tauri/src/recording/` is the video recording engine, without any UI. `mod.rs` holds `Recording::start` and `stop` and the recording thread; `screen.rs` captures pictures of part of a monitor (Windows Graphics Capture), `sound.rs` listens to the computer's sound and the microphone, `encoder.rs` writes the MP4 (Media Foundation), `timing.rs` decides when frames are due and where sound belongs, and mixes the two sources (pure logic with tests), and `trim.rs` exports a part of a recording.
+- `src-tauri/src/recording/` is the video recording engine, without any UI. `mod.rs` holds `Recording::start` and `stop` and the recording thread; `screen.rs` captures pictures of part of a monitor (Windows Graphics Capture), `sound.rs` listens to the computer's sound and the microphone, `encoder.rs` writes the MP4 (Media Foundation), `timing.rs` decides when frames are due and where sound belongs, and mixes the two sources (pure logic with tests), `trim.rs` exports a part of a recording as MP4, and `gif.rs` as an animated GIF (Windows Imaging Component), with the colours chosen by `palette.rs`.
   `src-tauri/examples/record_region.rs` runs it from the command line.
 - `src-tauri/src/record_session.rs` runs one recording for the user: the bar (`record-control.html`, `src/record-control.ts`; its texts and buttons are in `src/record-status.ts`), the red outline (`record-outline.html`), countdown, Stop and Cancel, and saving.
   It starts from the overlay (`overlay_record`).
   The module comment describes the flow.
 - `src-tauri/src/notice.rs` shows what failed in a small window (`notice.html`, `src/notice.ts`); `report_failure` in `overlay.rs` uses it.
   A crash in a capture becomes such a message too (`catch_crash`), and `CaptureLock`, also in `overlay.rs`, lets the next capture start.
-- `src-tauri/src/viewer.rs` opens a viewer window per recording and exports from it; the page is `viewer.html` (`src/viewer.ts`, with the trim and timeline logic in `src/viewer/trim.ts`).
+- `src-tauri/src/viewer.rs` opens a viewer window per recording and exports recordings as MP4 or GIF; the page is `viewer.html` (`src/viewer.ts`, with the trim and timeline logic in `src/viewer/trim.ts`). `src/gif-export.ts` is the GIF dialog of the viewer and the library, and `src/gif-options.ts` its choices.
 - `src-tauri/src/protocol.rs` serves frozen frames, thumbnails, originals, and recordings (in byte ranges) to the pages (a `?v=` on a thumbnail URL only defeats the WebView's cache) at `http://snapshot.localhost/...`.
   These URLs exist only inside the app's WebViews; they are not a network server.
 - `src-tauri/src/editor.rs` opens one editor window per capture (`open_editor_window`, also used after a capture) and runs the tray's Quit (`quit_after_saving`: asks open editors to save, waits for their answer, then exits).
