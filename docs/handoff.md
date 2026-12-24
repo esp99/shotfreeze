@@ -20,9 +20,8 @@ State on 2026-12-24. Finished work is described in its commits and issues, not h
 ## Waiting for the owner
 
 - #1: trying scrolling capture by hand (part C of `docs/scrolling-test-plan.md`).
-- #2: how stopping a scrolling capture should work.
-- #3: the questions about the browser extension.
-- #5 and #6: whether recording the microphone and exporting GIFs are wanted.
+- #2, #5, #6: the owner agreed on 2026-12-24 to the new way to stop a scrolling capture, to recording the microphone, and to GIF export, also from the library. They still need the label `accepted`.
+- #3: the questions about the browser extension. Lower priority; the owner will look at it later.
 
 ## Known limits
 
