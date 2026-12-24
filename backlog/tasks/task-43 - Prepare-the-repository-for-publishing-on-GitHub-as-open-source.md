@@ -4,7 +4,7 @@ title: Prepare the repository for publishing on GitHub as open source
 status: In Progress
 assignee: []
 created_date: '2026-12-24T13:47:45Z'
-updated_date: '2026-12-24T14:10:52Z'
+updated_date: '2026-12-24T14:20:52Z'
 labels: []
 dependencies: []
 priority: medium
@@ -36,4 +36,6 @@ The owner wants to publish the project as open source (discussed 2026-12-24) and
 Owner's choices, 2026-12-24: name Shotfreeze, MIT, existing history kept but without the owner's name. The app identifier and data folder keep the old name so nothing has to be moved.
 
 Checked 2026-12-24: every rewritten commit differs from the old one only in the lines with the name and in quoted commit IDs; dates, authors and messages are the same. The renamed release found the existing settings and saved a capture (live, test library). scripts/build-release.ps1 leaves no personal paths in the program. Unit tests: 111 Rust, 166 front end. Open: licence notices in the installer, and the scan right before the first push.
+
+2026-12-24: criterion 5 (licence notices of the dependencies) moves to a GitHub issue and must be done before a download is offered. Criterion 7 (scan, push only main) is carried out right after the tag backlog-archive, so this task stays open in the archive.
 <!-- SECTION:NOTES:END -->
