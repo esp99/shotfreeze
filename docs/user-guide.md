@@ -57,6 +57,7 @@
     The same goes for panels that move by themselves (animations, a clock).
     When you capture a whole window, bits of its scrollbar can show in the image.
   - If the window does not scroll at all (some apps ignore scrolling sent by other apps; Explorer, Edge, Chrome, VS Code and Notepad scroll by themselves), the bar offers **Scroll by hand**, **Save as is**, or **Cancel** (also Esc, because nothing was scrolled yet).
+    The same happens for a window behind another one when the Windows setting **Scroll inactive windows when hovering over them** is off: click the window first, or turn the setting on.
     With Scroll by hand, scroll down yourself, a little at a time; the bar shows the height so far.
     If you scroll more than about a screen at once, the bar says **Too fast: scroll back up a little**; if you scroll up, it says **Scroll down to go on**.
     Nothing is lost: the capture continues as soon as the last part captured is in view again.
