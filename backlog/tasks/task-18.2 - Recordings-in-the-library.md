@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-14T23:59:13Z'
-updated_date: '2026-12-23T23:23:39Z'
+updated_date: '2026-12-24T00:08:42Z'
 labels:
   - video
   - library
@@ -26,12 +26,12 @@ Recordings must be stored, listed and reopened like screenshots (decision-2), so
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A recording is saved as its own library folder with the original MP4 (never modified), metadata (kind, size, duration, has sound) and a poster thumbnail from an early frame
-- [ ] #2 The library grid shows recordings mixed with captures, newest first, with a duration badge; old metadata without a kind loads as an image capture
-- [ ] #3 The snapshot.localhost protocol serves the MP4 with byte-range requests, so a video element can seek without loading the whole file
+- [x] #1 A recording is saved as its own library folder with the original MP4 (never modified), metadata (kind, size, duration, has sound) and a poster thumbnail from an early frame
+- [x] #2 The library grid shows recordings mixed with captures, newest first, with a duration badge; old metadata without a kind loads as an image capture
+- [x] #3 The snapshot.localhost protocol serves the MP4 with byte-range requests, so a video element can seek without loading the whole file
 - [ ] #4 Card actions and the right-click menu work for recordings: open, Copy file path, Show in folder, Delete; Copy image is hidden or copies the poster (decide and document)
-- [ ] #5 An unfinished recording left by a crash appears in the library and plays up to where it stopped
-- [ ] #6 docs/user-guide.md describes where recordings are stored; library unit tests cover the new kind
+- [x] #5 An unfinished recording left by a crash appears in the library and plays up to where it stopped
+- [x] #6 docs/user-guide.md describes where recordings are stored; library unit tests cover the new kind
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -44,3 +44,9 @@ Recordings must be stored, listed and reopened like screenshots (decision-2), so
 5. A plain viewer window (viewer.html); TASK-18.4 adds trimming.
 6. Unit tests, user guide, live check over DevTools.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-24, live: recordings listed with length badge and thumbnail, played and sought through byte ranges, crash leftovers get their length back, an empty file says 'Cannot be played'. Decision: no Copy image for recordings. Open for AC 4: Show in folder and Delete were not clicked on a recording's card.
+<!-- SECTION:NOTES:END -->

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-15T00:00:18Z'
-updated_date: '2026-12-23T23:46:10Z'
+updated_date: '2026-12-24T00:08:44Z'
 labels:
   - video
   - editor
@@ -26,11 +26,11 @@ Opening a recording should play it, and the usual fix after recording is cutting
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Opening a recording shows a viewer window with play/pause, a timeline with seeking, current time and duration, and Space and arrow-key shortcuts
-- [ ] #2 In and out points can be set on the timeline; they are saved automatically, survive close and reopen, and can be reset; the original MP4 is never modified
-- [ ] #3 Export saves the trimmed range as a new MP4 through the save dialog (not inside the library); its duration matches the trim within one frame and its picture and sound match the viewer
+- [x] #1 Opening a recording shows a viewer window with play/pause, a timeline with seeking, current time and duration, and Space and arrow-key shortcuts
+- [x] #2 In and out points can be set on the timeline; they are saved automatically, survive close and reopen, and can be reset; the original MP4 is never modified
+- [x] #3 Export saves the trimmed range as a new MP4 through the save dialog (not inside the library); its duration matches the trim within one frame and its picture and sound match the viewer
 - [ ] #4 Copy file path and Show in folder are available from the viewer
-- [ ] #5 Pure trim and timeline logic has unit tests; docs/user-guide.md documents the viewer
+- [x] #5 Pure trim and timeline logic has unit tests; docs/user-guide.md documents the viewer
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -42,3 +42,9 @@ Opening a recording should play it, and the usual fix after recording is cutting
 4. viewer.html, src/viewer.ts: play, timeline with two trim handles, shortcuts, Copy file path, Show in folder, Export. Pure logic in src/viewer/trim.ts with tests.
 5. Check exports frame by frame against the original, also for a recording cut short by a crash.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-24, live: seeking, keys, handles, trim kept after reopening, reset, export through the dialog, refused inside the library, cancelled export leaves no file, original unchanged. Exports hold exactly the chosen frames (124 of 124, also from a file cut short), colours within about 2 levels, sound in place within 5 ms. Exports are always encoded again. Open for AC 4: Show in folder was not clicked.
+<!-- SECTION:NOTES:END -->

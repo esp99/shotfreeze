@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-14T23:59:44Z'
-updated_date: '2026-12-23T23:36:30Z'
+updated_date: '2026-12-24T00:08:43Z'
 labels:
   - video
   - capture
@@ -29,12 +29,12 @@ Users need a way to choose what to record and to stop it (TASK-18, decision-2). 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 Video recording can be started from the capture options panel and from the tray menu; the overlay then selects a region, a window or a monitor, limited to one monitor
-- [ ] #2 A short countdown precedes recording; while recording, a small bar next to the area shows elapsed time, a sound toggle state, Stop and Cancel, and never appears in the video
-- [ ] #3 Stop (bar, the capture hotkey, or Esc when the bar has focus) saves the recording to the library and opens it in the viewer; Cancel deletes it
+- [x] #2 A short countdown precedes recording; while recording, a small bar next to the area shows elapsed time, a sound toggle state, Stop and Cancel, and never appears in the video
+- [x] #3 Stop (bar, the capture hotkey, or Esc when the bar has focus) saves the recording to the library and opens it in the viewer; Cancel deletes it
 - [ ] #4 The area being recorded is outlined on screen without the outline appearing in the video
-- [ ] #5 Quitting from the tray during a recording stops and saves it first
-- [ ] #6 Starting a screenshot capture while recording is refused with a message, or handled in a documented way
-- [ ] #7 docs/user-guide.md documents recording
+- [x] #5 Quitting from the tray during a recording stops and saves it first
+- [x] #6 Starting a screenshot capture while recording is refused with a message, or handled in a documented way
+- [x] #7 docs/user-guide.md documents recording
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -46,3 +46,10 @@ Users need a way to choose what to record and to stop it (TASK-18, decision-2). 
 4. Video as a capture type with a remembered sound option in the panel, and Record video in the tray menu.
 5. Tests, user guide, live check on both monitors.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-24, live at 100% on both monitors: area, window click and F; sound switch in the countdown; Stop, hotkey, Esc in the bar, Cancel with a second click (deletes), Cancel in the countdown; New capture refused with a note; tray Quit saved a running recording; outline and bar not in the videos. Decisions: the hotkey during the countdown cancels; the sound choice is remembered; the computer stays awake while recording.
+Open: AC 1 Record video in the tray menu was not clicked; AC 4 the owner should see the outline (it cannot be photographed); write ended_early and sound_problem to the log, now they only show on the bar.
+<!-- SECTION:NOTES:END -->
