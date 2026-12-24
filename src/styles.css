@@ -188,15 +188,41 @@ button:hover {
   padding: 4px 10px 10px;
 }
 
+/* Every button has the same fixed size, so none moves when an icon or a label changes. */
 .card-actions button {
-  padding: 3px 8px;
-  font-size: 12px;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 38px;
+  height: 30px;
+  padding: 0;
+}
+
+.card-actions button:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 1px;
+}
+
+.card-actions button.copied {
+  border-color: #1a7f37;
+  color: #1a7f37;
 }
 
 .card-actions button.confirm {
   background: #b42318;
   border-color: #b42318;
   color: #fff;
+}
+
+/* The line icons from index.html, in the same style as the editor's (src/editor.css). */
+.icon {
+  width: 18px;
+  height: 18px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 /* The library's right-click menu (src/context-menu.ts). */

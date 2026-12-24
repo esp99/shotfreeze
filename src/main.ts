@@ -60,10 +60,33 @@ function showCaptureError(error: unknown) {
   captureError.textContent = String(error);
 }
 
-function actionButton(label: string, onClick: (button: HTMLButtonElement) => void): HTMLButtonElement {
+/** The line icons drawn in index.html, as `<symbol id="icon-…">`. */
+type IconName = 'copy-image' | 'link' | 'folder' | 'trash' | 'check';
+
+/** Puts an icon in a button, replacing the one it had. */
+function setIcon(button: HTMLButtonElement, name: IconName) {
+  const svgNamespace = 'http://www.w3.org/2000/svg';
+  const icon = document.createElementNS(svgNamespace, 'svg');
+  icon.classList.add('icon');
+  icon.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(svgNamespace, 'use');
+  use.setAttribute('href', `#icon-${name}`);
+  icon.append(use);
+  button.replaceChildren(icon);
+}
+
+/** Names a button that only shows an icon: a tooltip, and the same text for screen readers. */
+function setIconLabel(button: HTMLButtonElement, label: string) {
+  button.title = label;
+  button.setAttribute('aria-label', label);
+}
+
+/** One of the icon buttons under a capture's thumbnail. */
+function iconButton(icon: IconName, label: string, onClick: (button: HTMLButtonElement) => void): HTMLButtonElement {
   const button = document.createElement('button');
   button.type = 'button';
-  button.textContent = label;
+  setIcon(button, icon);
+  setIconLabel(button, label);
   button.addEventListener('click', (event) => {
     event.stopPropagation();
     onClick(button);
@@ -96,22 +119,38 @@ function armOrDelete(button: HTMLButtonElement, id: string): boolean {
     invoke('delete_capture', { id }).catch(showCaptureError);
     return true;
   }
-  const label = button.textContent;
+  // A card's button shows an icon and keeps it; a menu item shows its label as text.
+  const setLabel = (label: string) => {
+    if (button.querySelector('.icon')) setIconLabel(button, label);
+    else button.textContent = label;
+  };
   button.classList.add('confirm');
-  button.textContent = 'Confirm delete';
+  setLabel('Confirm delete');
   window.setTimeout(() => {
     button.classList.remove('confirm');
-    button.textContent = label;
+    setLabel('Delete');
   }, 3000);
   return false;
 }
 
-/** Briefly replaces a button's label, e.g. "Copied". */
-function flashLabel(button: HTMLButtonElement, text: string) {
-  const original = button.dataset.label ?? button.textContent ?? '';
-  button.dataset.label = original;
-  button.textContent = text;
-  window.setTimeout(() => (button.textContent = original), 1500);
+/** A card button that copies something, then shows a check mark for a moment. */
+function copyButton(icon: IconName, label: string, copy: () => Promise<unknown>): HTMLButtonElement {
+  let restoreTimer = 0;
+  return iconButton(icon, label, (button) => {
+    copy()
+      .then(() => {
+        button.classList.add('copied');
+        setIcon(button, 'check');
+        setIconLabel(button, 'Copied');
+        window.clearTimeout(restoreTimer);
+        restoreTimer = window.setTimeout(() => {
+          button.classList.remove('copied');
+          setIcon(button, icon);
+          setIconLabel(button, label);
+        }, 1500);
+      })
+      .catch(showCaptureError);
+  });
 }
 
 /** The length shown on a recording's thumbnail. */
@@ -145,6 +184,8 @@ function createCard(capture: CaptureMetadata): HTMLLIElement {
   const openLabel = isRecording ? 'Play' : 'Open in editor';
   const openCapture = () => invoke('open_capture', { id: capture.id }).catch(showCaptureError);
   const copyImage = () => invoke('copy_capture_to_clipboard', { id: capture.id });
+  const copyPath = () =>
+    invoke<string>('copy_capture_path', { id: capture.id }).then((path) => showNotice(`Copied ${path}`));
   const showInFolder = () => invoke('reveal_capture', { id: capture.id }).catch(showCaptureError);
 
   const open = document.createElement('button');
@@ -177,19 +218,12 @@ function createCard(capture: CaptureMetadata): HTMLLIElement {
 
   const actions = document.createElement('div');
   actions.className = 'card-actions';
-  // A video cannot be put on the clipboard as a picture, so recordings have no Copy.
-  if (!isRecording) {
-    actions.append(
-      actionButton('Copy', (button) => {
-        copyImage()
-          .then(() => flashLabel(button, 'Copied'))
-          .catch(showCaptureError);
-      }),
-    );
-  }
+  // A video cannot be put on the clipboard as a picture, so recordings have no Copy image.
+  if (!isRecording) actions.append(copyButton('copy-image', 'Copy image', copyImage));
   actions.append(
-    actionButton('Show in folder', showInFolder),
-    actionButton('Delete', (button) => armOrDelete(button, capture.id)),
+    copyButton('link', 'Copy path', copyPath),
+    iconButton('folder', 'Show in folder', showInFolder),
+    iconButton('trash', 'Delete', (button) => armOrDelete(button, capture.id)),
   );
 
   const copyImageItem = {
@@ -210,13 +244,7 @@ function createCard(capture: CaptureMetadata): HTMLLIElement {
     showContextMenu(x, y, [
       { label: openLabel, run: () => void openCapture() },
       ...(isRecording ? [] : [copyImageItem]),
-      {
-        label: 'Copy file path',
-        run: () =>
-          void invoke<string>('copy_capture_path', { id: capture.id })
-            .then((path) => showNotice(`Copied ${path}`))
-            .catch(showCaptureError),
-      },
+      { label: 'Copy file path', run: () => void copyPath().catch(showCaptureError) },
       { label: 'Show in folder', run: () => void showInFolder() },
       { label: 'Delete', danger: true, run: (item) => (armOrDelete(item, capture.id) ? undefined : 'keep-open') },
     ]);
