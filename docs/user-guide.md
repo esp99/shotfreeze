@@ -182,3 +182,8 @@ The folders and the `SNAPSHOT_MANAGER_` settings keep the app's earlier name, Sn
 - To run against a different library folder, for example a test library under `.operator\`, set `SNAPSHOT_MANAGER_LIBRARY` to that folder before starting the app.
 - Settings: `%APPDATA%\local.snapshotmanager.desktop\settings.json` (capture hotkey, the after-capture action, the last capture type, delay, and sound and microphone choices in `captureOptions`, each editor tool's last style in `toolStyles`, and the saved `quickStyles`; `editorStyle` is the older shared style that tools without their own start from).
   `SNAPSHOT_MANAGER_LIBRARY` does not move it.
+
+## Licences
+
+Shotfreeze is under the MIT licence. The licence notices of the software it contains are in the folder `licences` next to `shotfreeze.exe`, normally `%LOCALAPPDATA%\Shotfreeze\licences`: `THIRD-PARTY-NOTICES.txt` and `rust-standard-library.html`.
+An installer built without `scripts\build-release.ps1` does not contain them.

@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "resources": {
+      "target/licences/THIRD-PARTY-NOTICES.txt": "licences/THIRD-PARTY-NOTICES.txt",
+      "target/licences/rust-standard-library.html": "licences/rust-standard-library.html"
+    }
+  }
+}

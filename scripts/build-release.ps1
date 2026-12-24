@@ -1,4 +1,5 @@
-# Builds the release and its installer without personal folder names inside.
+# Builds the release and its installer without personal folder names inside, and with the
+# licence notices of everything the program contains (folder "licences" next to it).
 #
 # Rust writes the full path of every source file into the program (for error messages), and
 # those paths contain the Windows user name. This script has the compiler write neutral
@@ -16,21 +17,28 @@ $env:CARGO_ENCODED_RUSTFLAGS = @(
 ) -join [char]0x1F
 Push-Location $repository
 try {
-  npm.cmd run tauri build
+  node scripts\licence-notices.mjs src-tauri\target\licences
+  if ($LASTEXITCODE -ne 0) { throw 'The licence notices are not complete.' }
+  # The extra configuration adds the notices to the installer.
+  npm.cmd run tauri build -- --config src-tauri/tauri.release.conf.json
   if ($LASTEXITCODE -ne 0) { throw 'The build failed.' }
 } finally {
   Pop-Location
   $env:CARGO_ENCODED_RUSTFLAGS = $before
 }
 
-# The installer is compressed, so look inside the program it contains.
+# The installer is compressed, so look inside the files it contains.
 $exe = Join-Path $repository 'src-tauri\target\release\shotfreeze.exe'
-$bytes = [IO.File]::ReadAllBytes($exe)
-$text = [Text.Encoding]::ASCII.GetString($bytes) + [Text.Encoding]::Unicode.GetString($bytes)
+$notices = Get-ChildItem (Join-Path $repository 'src-tauri\target\licences') -File
+$text = foreach ($file in @($exe) + $notices.FullName) {
+  $bytes = [IO.File]::ReadAllBytes($file)
+  [Text.Encoding]::ASCII.GetString($bytes) + [Text.Encoding]::Unicode.GetString($bytes)
+}
+$text = $text -join ''
 foreach ($folder in $env:USERPROFILE, $repository) {
   foreach ($spelling in $folder, $folder.Replace('\', '/')) {
     if ($text.IndexOf($spelling, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
-      throw "The program still contains '$spelling'. Do not publish it."
+      throw "The program or its notices still contain '$spelling'. Do not publish it."
     }
   }
 }

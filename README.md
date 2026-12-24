@@ -37,7 +37,7 @@ Run these from the repository root:
 npm.cmd ci
 npm.cmd run tauri dev      # run the app with hot reload
 npm.cmd run tauri build    # installer at src-tauri\target\release\bundle\nsis\
-powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1   # the same, for sharing: without personal folder names
+powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1   # the same, for sharing: with licence notices, without personal folder names
 npm.cmd test               # editor logic tests (Node runs the TypeScript directly)
 cd src-tauri; cargo test   # storage, crop, and stitching tests
 ```
@@ -50,4 +50,4 @@ Please open an [issue](https://github.com/esp99/shotfreeze/issues). Issues label
 
 ## Licence
 
-[MIT](LICENSE)
+[MIT](LICENSE). The installer brings the notices of the software it contains; see the [user guide](docs/user-guide.md#licences).

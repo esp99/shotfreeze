@@ -14,7 +14,7 @@ Local, offline Windows screenshot app (capture, library, non-destructive editor,
 ## Commands
 
 - `npm.cmd test`, `npx tsc --noEmit`: front-end tests and types. `cargo test` in `src-tauri`: Rust tests.
-- `npm.cmd run tauri dev`: run the app. `scripts\build-release.ps1`: build for sharing (a plain build contains the Windows user name).
+- `npm.cmd run tauri dev`: run the app. `scripts\build-release.ps1`: build for sharing (a plain build contains the Windows user name and lacks the licence notices).
 
 ## Rules
 

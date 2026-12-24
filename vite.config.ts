@@ -10,6 +10,8 @@ export default defineConfig({
     watch: { ignored: ['**/.claude/**', '**/.operator/**', '**/src-tauri/**'] },
   },
   build: {
+    // WebView2 knows "modulepreload" itself, so Vite need not add its replacement for it.
+    modulePreload: { polyfill: false },
     // One page per kind of window: the library, the capture overlay, the editor, the
     // scrolling capture control, the capture options panel, the delayed-capture countdown, the
     // message about a failure, the viewer for recordings, and the bar and outline shown while recording.
