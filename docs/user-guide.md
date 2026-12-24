@@ -53,6 +53,7 @@
     The area must sit on one monitor: in scrolling mode a selection stops at the monitor's edge, also while you adjust it, and an area or window that covers two monitors is cut to the monitor holding most of it.
     A panel that stands still beside the content, such as Explorer's navigation pane, shows again beside every added part of the image, so drag over only the part that scrolls when you do not want it.
     The same goes for panels that move by themselves (animations, a clock).
+    When you capture a whole window, bits of its scrollbar can show in the image.
   - If the window does not scroll at all (some apps ignore scrolling sent by other apps; Explorer, Edge, Chrome, VS Code and Notepad scroll by themselves), the bar offers **Scroll by hand**, **Save as is**, or **Cancel**.
     With Scroll by hand, scroll down yourself, a little at a time; the bar shows the height so far.
     If you scroll more than about a screen at once, the bar says **Too fast: scroll back up a little**; if you scroll up, it says **Scroll down to go on**.
@@ -78,6 +79,7 @@
     **Quit** in the tray menu saves a running recording first.
   - No other capture can start meanwhile; the bar says so. The screen and the computer do not go to sleep while recording.
   - If the recording ends early (the monitor is disconnected or changes its resolution, or the disk is full), or the sound device disappears, what was recorded is kept and the bar says what happened.
+  - Videos 577 to 719 lines high recorded before 2026-12-24 play with wrong colours; newer ones are right.
     After a crash or power cut, the recording is in the library up to about the last second.
 - After every capture, the image is saved to the library and then, by default, opened in the editor, where you can annotate it or press **Copy** to put it on the clipboard.
   Under **Settings > After a capture** you can instead copy it to the clipboard straight away, do both, or only save it.
@@ -150,6 +152,8 @@
   If another app already owns the chosen hotkey, the app also tells you.
 
 ## Where data lives
+
+The folders and the `SNAPSHOT_MANAGER_` settings keep the app's earlier name, Snapshot Manager, on purpose, so that existing captures and settings are still found.
 
 - Captures: `%LOCALAPPDATA%\local.snapshotmanager.desktop\library\<capture id>\`, with `original.png` (lossless and never modified), `metadata.json` (time, size, source), `thumbnail.png` (with the edits and crop once edited; its modification time matches the `edits.json` it shows, and a missing or out-of-date one is drawn again by the library window; a missing one of an unedited capture is rebuilt from the original), and `edits.json` (annotations and an optional `crop` rectangle: `version` 1, coordinates in the original's pixels; written by the editor).
   Each annotation's `style` has `color` and `strokeWidth` (the outline; 0 = none) and, where they apply, `fillColor` with `fillOpacity` (0 to 1), `textColor`, and `arrowHeads` (`end`, `both`, `none`).

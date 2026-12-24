@@ -37,6 +37,11 @@ It checks one capture end to end and prints PASS or CHECK. It presses Print Scre
 - Live screen content, such as a terminal's spinner or the clock, shows up as small differences.
 - GDI+ `CopyFromScreen` (the reference) reads the colour RGB(13,11,12) as transparent black; the script counts that case as matching.
 
+## Not checked yet
+
+- A disk that is really full during a recording; it was only simulated.
+- Open checks of scrolling capture are in issue #1.
+
 ## Traps
 
 - In `tauri dev`, the first page loads after Vite starts are slow, by several seconds. The first capture then takes that long to show its overlay, and the main window can stay blank meanwhile. The release build doesn't do this.

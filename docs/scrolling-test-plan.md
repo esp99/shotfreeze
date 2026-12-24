@@ -27,7 +27,7 @@ npm.cmd run tauri dev
 npm.cmd run tauri build
 ```
 
-Start captures with `invoke('capture_now')` over the DevTools port. `docs/handoff.md` lists the helpers in `.operator\scroll`. The terminal prints one line per scroll step.
+Start captures with `invoke('capture_now')` over the DevTools port. `.operator\README.md`, if it exists, lists the helper scripts. The terminal prints one line per scroll step.
 
 ## What to capture
 
