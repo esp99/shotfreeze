@@ -1,6 +1,6 @@
 # Video recording prototype (TASK-18)
 
-Throwaway proof for decision-2: records a rectangle of one monitor to MP4 with Windows Graphics Capture, the Media Foundation H.264/AAC encoders, and WASAPI loopback (system sound). It is a separate crate so the app gains no dependencies; the real module is TASK-18.1.
+Throwaway proof for `docs/decisions/2-video-recording.md`: records a rectangle of one monitor to MP4 with Windows Graphics Capture, the Media Foundation H.264/AAC encoders, and WASAPI loopback (system sound). It is a separate crate so the app gains no dependencies; the real module is TASK-18.1.
 
 ```
 cd prototypes/video-recording

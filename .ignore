@@ -1,6 +1,5 @@
 # Searches with ripgrep, including the search tool of coding agents, skip these files.
-# Git does not read this file. To search them anyway: rg --no-ignore, or `backlog search`.
-/backlog/
+# Git does not read this file. To search them anyway: rg --no-ignore.
 /prototypes/
 package-lock.json
 Cargo.lock

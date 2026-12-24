@@ -1,4 +1,4 @@
-//! Video recording engine: records a rectangle of one monitor to an MP4 file (decision-2).
+//! Video recording engine: records a rectangle of one monitor to an MP4 file (docs/decisions/2-video-recording.md).
 //!
 //! It has no user interface. `Recording::start` returns once the recording runs, and
 //! `Recording::stop` finishes the file. In between, one thread does the work:

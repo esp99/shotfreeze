@@ -7,7 +7,7 @@
 - Keep a library of previous captures that can be browsed, reopened, and edited later.
 - The editor supports crop, arrows, lines, rectangles and ellipses, text and callouts, numbered steps, highlight, and blur or pixelate. Edits are non-destructive: keep the original capture and store annotations separately so they stay editable.
 - Copy to clipboard and export to PNG from both the capture flow and the editor.
-- Later phases, tracked in the backlog: scrolling capture and video recording of one monitor, with system sound and trimming (both built), and full-page browser capture through a Chrome extension.
+- Later phases, tracked in GitHub Issues: scrolling capture and video recording of one monitor, with system sound and trimming (both built), and full-page browser capture through a Chrome extension.
 - Store captures and edits locally. The app works fully offline.
 
 ## Stack

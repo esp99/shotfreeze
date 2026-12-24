@@ -21,6 +21,7 @@ Early version, tested on Windows 11 only. There is no download yet: build it as 
 - [Handoff](docs/handoff.md): current state and what is next
 - [Testing](docs/testing.md): checking the app live
 - [Product scope and stack](docs/product.md)
+- [Decisions](docs/decisions): why the larger parts work the way they do
 
 ## Building on Windows
 
@@ -44,15 +45,9 @@ cd src-tauri; cargo test   # storage, crop, and stitching tests
 
 If `cargo` is not found right after installing rustup, open a new terminal so `%USERPROFILE%\.cargo\bin` is on PATH.
 
-## Backlog
+## Problems and ideas
 
-Install the CLI once with `npm i -g backlog.md`, then run these from the repository root:
-
-```powershell
-backlog board            # Kanban board in the terminal
-backlog browser          # web UI at http://localhost:6420
-backlog task list --plain
-```
+Please open an [issue](https://github.com/esp99/shotfreeze/issues). Issues labelled `accepted` are planned work. `TASK-n` in code comments and commits refers to the task list used before GitHub, which is kept under the tag `backlog-archive`.
 
 ## Licence
 

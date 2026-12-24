@@ -1,6 +1,6 @@
 # Handoff
 
-State on 2026-12-24. Finished work is described in its tasks and commits, not here.
+State on 2026-12-24. Finished work is described in its commits and issues, not here. `TASK-n` refers to the tag `backlog-archive`.
 
 ## Now
 
@@ -20,7 +20,6 @@ State on 2026-12-24. Finished work is described in its tasks and commits, not he
 - Trying scrolling capture by hand (TASK-39.6, part C of `docs/scrolling-test-plan.md`).
 - How stopping a scrolling capture should work (TASK-39.5).
 - The questions about the Chrome extension (notes of TASK-17), before TASK-36 to 38.
-- Moving from Backlog.md to GitHub Issues (TASK-44).
 
 ## Known limits
 

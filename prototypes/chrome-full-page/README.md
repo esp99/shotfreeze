@@ -44,7 +44,7 @@ the distances between rows, the images, and where the header, sections and foote
 
 ## Hand-over to the app (not built here)
 
-The recommendation (see the TASK-17 decision) is native messaging: the extension calls
+The recommendation (see `docs/decisions/3-chrome-full-page-capture.md`) is native messaging: the extension calls
 `chrome.runtime.connectNative("local.snapshotmanager.chrome")` and sends the tiles; the app's
 executable, started by Chrome with the extension origin as its first argument, stitches them
 and saves the capture through `CaptureLibrary::save_capture`. Chrome finds the host through a

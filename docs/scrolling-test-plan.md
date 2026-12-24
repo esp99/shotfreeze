@@ -1,5 +1,7 @@
 # Live test plan: scrolling capture (TASK-39.6)
 
+The `TASK-n` numbers are older tasks, kept under the Git tag `backlog-archive`. Open work is in GitHub Issues.
+
 Run part A before the Rust changes of TASK-39.2 to 39.5 (does the suspected fault really happen?), and all parts after them.
 
 **Status 2026-12-22:** parts A and B were run with both monitors at 100%; results are at the end. Open: part C with the owner, a monitor at 150%, and A8.
