@@ -1,47 +1,29 @@
 # Handoff
 
-- Done: TASK-4 to TASK-14, TASK-16 (scrolling capture, all subtasks), TASK-19, TASK-20, TASK-22 to TASK-27, TASK-29 to TASK-35. Milestone m-1 (capture) and the editor tools in m-2 are verified live.
-- Verified on Windows 11 in `tauri dev` with DISPLAY1 (left, at -1920,0) at 150% and DISPLAY4 (primary, at 0,0) at 100%: region, monitor, window and control captures on the scaled monitor match a GDI grab pixel for pixel; the all-monitors capture stitches correctly. The owner checked the overlay on the scaled monitor by eye (sharp; size label, handles and loupe line up).
-- Editor checks ran through the DevTools protocol (`.operator\live-editor-*.mjs`, not committed): every tool drawn and edited, crop, close and reopen, Copy and Export. At 100% the editor, the clipboard image and the exported PNG are identical, also on the 150% monitor after fixing the canvas sizing there (the buffer had one row too many, so the browser blurred it slightly).
-- Session 2026-12-07: TASK-16.4 verified scrolling capture on both monitors with Explorer, Edge, Chrome and VS Code. Explorer failed until the pointer stopped hovering the content: it now parks on the control bar between wheel steps (`scroll_region` in `scroll_capture.rs`). Release rebuilt with this.
-  - Scroll test helpers: `.operator\scroll\scroll-run.mjs <x> <y> <w> <h>` (desktop px; capture_now + overlay_scroll_capture over CDP), `place-window.ps1` (run twice when a window changes monitor: the DPI change resizes it), `sheet.py` (contact sheet of a tall capture for checking continuity). Keep test windows clear of the taskbar and other windows.
-- Owner checks for the next session:
-  1. The app running now is the release of 2026-12-24 (`src-tauri\target\release\snapshot-manager.exe`), which has the video recording. A newer one with the name Shotfreeze and the light red Delete button is built next to it (`shotfreeze.exe`) but was not started: quit the old app from the tray first.
-  2. The new editor layout, callout outlines, and the default fill when switching fill on. Step and callout shadows when zoomed in (they now scale with the image) and editor smoothness on a large capture (the canvas now draws on the CPU).
-  3. Scrolling capture by hand (S, then the pointer now jumps to the bar between steps). Known: window captures show bits of the scrollbar.
-- Testing next to the installed app (it was running all session and must not be quit): set `SNAPSHOT_MANAGER_ALLOW_SECOND_INSTANCE=1` (skips single-instance and the hotkey pop-up), `WEBVIEW2_USER_DATA_FOLDER=<own folder under .operator>` (else WebView2 fails with 0x8007139F), and `SNAPSHOT_MANAGER_LIBRARY`. Print Screen stays with the installed app: start captures with `invoke('capture_now')` over CDP. settings.json is shared: restore what tests change. Agents share `.operator\live-app.lock` (mkdir) so one live app runs at a time. In Git Bash put `$HOME/.cargo/bin` on PATH.
-- Session 2026-12-15 (run unattended, sub-agents in worktrees, all merged):
-  - TASK-25 multi-select and nudging, TASK-22 edited thumbnails, TASK-20 capture options panel with delay: Done, checked live over CDP. Owner to review the behaviour choices in their final summaries (Select-drag on empty canvas now draws a marquee instead of panning; hotkey during a countdown captures at once; Esc does not cancel a countdown).
-  - TASK-21 cross-monitor region: Done on 2026-12-24, checked with DISPLAY1 at 150% and DISPLAY4 at 100%.
-  - TASK-17 Chrome extension: decision-3 (proposed), prototype in `prototypes/chrome-full-page`, follow-ups TASK-36 to TASK-38 and DRAFT-3. Waits for the owner's answers in its notes.
-- Session 2026-12-22: scrolling capture (TASK-39) reworked and checked live on both monitors at 100% with Explorer, Edge, Chrome and VS Code. Findings and results are in `docs/scrolling-test-plan.md`.
-  - Done in code: 39.1 to 39.4 (hand on the mouse, scrolling by hand, reasons for ending) and 39.8 to 39.11 (numbered lists, late pictures, inner scroll areas, still panels). Open: 39.4 criterion 3 (the "did not scroll" message was not seen live), part C with the owner, a scaled monitor, the time from Stop to the open editor for a tall image, and 39.5 and 39.7, which wait for the owner's answers.
-  - The release was built again on 2026-12-24 with this and the video recording (see below).
-  - The harness is in `.operator\scroll\live` (see its README): it reads a hidden row number back from the saved image, so gaps and repeats show without looking.
-  - Building with `cargo --config 'profile.dev.package.shotfreeze.opt-level=1' build` keeps matching as fast as in a release; without it the stitcher is about 20 times slower. Copy the exe elsewhere to test while the next build runs.
-- Session 2026-12-24, video recording (TASK-18), merged into `main` (local only). TASK-18.1 to 18.5 and 21 are Done; the owner confirmed the red outline. Unit tests pass (111 Rust, 159 front end); results are in the notes of TASK-18.1 to 18.5.
-  - Found and fixed: videos 577 to 719 lines high played with wrong colours. Recordings made before the fix stay that way.
-  - Not tested: a really full disk (failing writes were simulated by locking the file).
-  - Long recording (32 minutes, with sound): no lost frames, sound drifts about 20 ms, 8% of one core, 1.14 GB per hour.
-  - The release was built on 2026-12-24 from this branch and is running; recordings play in it. The release has no log file: messages show only when it is started from a terminal.
-  - Test scripts: `.operator\video` (see its README.txt). Display scaling is back at 100% on both monitors; the recommended value for DISPLAY1 is 125%.
-- Session 2026-12-24, capture bar (TASK-40), icon buttons on library cards (TASK-41), and sound wording (TASK-42): Done, approved by the owner, and merged into `main` (local only). Checked live on both monitors at 100% and DISPLAY1 at 150% with `.operator\video\live-bar.mjs`, `live-bar2.mjs`, and `live-cards.mjs`. The release was built on 2026-12-24 at 13:15 and is running; it does not have the light red Delete button on library cards, added after it (checked live with `.operator\video\live-danger.mjs`).
-- Session 2026-12-24, publishing (TASK-43): the app is now called Shotfreeze (MIT). The data folder (`local.snapshotmanager.desktop`) and the `SNAPSHOT_MANAGER_*` test variables keep the old name on purpose, so captures and settings are still found. The owner's name was removed from the files and from the whole history, so commit IDs from 2026-12-06 on changed; the old history is in `.operator\history\before-cleanup-2026-12-24.bundle` (never publish it). Do not write the owner's name or user folder in tracked files; use `$HOME`.
-  - Build anything others will download with `scripts\build-release.ps1`: a plain build has the Windows user name inside the program.
-- Next: the owner creates the GitHub repository, then push only `main`. Open in TASK-43: licence notices of the dependencies in the installer. Moving to GitHub Issues is TASK-44. Then the open checks of TASK-39.4 and 39.6 (scrolling capture). TASK-17, 39.5, and 39.7 wait for the owner's answers.
-- TASK-35 (2026-12-07): the editor and export canvases draw on the CPU (`willReadFrequently`), because the GPU canvas antialiased and blurred differently; editor, Copy and Export are now identical at 100% on both monitors. Step and callout shadows now scale with zoom. Helpers: `.operator\shadow-compare.mjs`, `copy-compare.mjs`, `crop-hint-check.mjs`.
-- Other helpers in `.operator\` (not committed): `set-after-capture.ps1` (changes the Settings option through UI Automation), `tray-quit.ps1` (Quit from the tray menu), `open-capture.mjs`, `type-unfinished.mjs`, `live-undo-zoom.mjs`, `proto-shots.mjs` (prototype screenshots in headless Edge), `scroll\` (TASK-15 test content).
-- `src-tauri\target\release\shotfreeze.exe` is only as current as the last `npm.cmd run tauri build`; use `tauri dev` to test current code.
-- `scripts\capture-test.ps1` checks one capture end to end and prints PASS or CHECK. It presses Print Screen, makes the selection with simulated input, and compares the saved PNG with a GDI grab. On CHECK it says where the differences are and saves the reference image to `.operator\`.
-  - Modes: `-Mode Region` (default; drag between physical pixel corners, for example `-Left -1700 -Top 300 -Right -1101 -Bottom 700`), `-Mode Monitor -Left x -Top y` (F), `-Mode All` (A), and `-Mode Window -Left x -Top y [-Control]` (click the window, or with Ctrl the control, at that point).
-  - It needs the app running with Print Screen as the hotkey. Its captures go into the library in use, so point `SNAPSHOT_MANAGER_LIBRARY` at a test folder or delete them afterwards.
-  - Live screen content, such as a terminal's spinner or the clock, shows up as small differences.
-  - GDI+ `CopyFromScreen` (the reference) reads the colour RGB(13,11,12) as transparent black; the script counts that case as matching.
-- Testing tips:
-  - A simulated key press (`keybd_event` from PowerShell) reaches the app's hotkey. `RegisterHotKey` called from a sandboxed shell may not see the app's registrations, so don't use it to probe for conflicts.
-  - The tray icon sits in the hidden-icons area; UI Automation finds it by the name "Shotfreeze". Starting the exe a second time brings the main window forward.
-  - Scripts that read window positions must set per-monitor DPI awareness to get physical pixels.
-  - The export Save dialog is a child of the editor window in UI Automation, and its File name box was not found by name or id. WScript `SendKeys` (Alt+N, type the path, Enter) reaches it but dropped characters from a long path; use a short path or ask the owner to save.
-  - To drive the web pages without moving the mouse, start the app with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222` and use the DevTools protocol (the TASK-9 checks did this). `window.__TAURI_INTERNALS__.invoke('open_capture', { id })` from the main page opens an editor. Close windows with `WM_CLOSE`, as the title bar does; the page itself may not close its window.
-- In `tauri dev`, the first page loads after Vite starts are slow, by several seconds. The first capture then takes that long to show its overlay, and the main window can stay blank meanwhile. The release build doesn't do this.
-- The Print Screen conflict is checked only when the app starts or the hotkey is changed. After changing the Windows setting, restart the app.
+State on 2026-12-24. Finished work is described in its tasks and commits, not here.
+
+## Now
+
+- The app is called Shotfreeze (MIT). Screenshots, the library, the editor, scrolling capture, and video recording are built and checked.
+- The data folder `local.snapshotmanager.desktop` and the `SNAPSHOT_MANAGER_*` test variables keep the old name on purpose, so captures and settings are still found.
+- `main` is local only. The owner's name was removed from the whole history, so commit IDs from 2026-12-06 on changed. The backup in `.operator\history` contains the name: never publish it.
+- `src-tauri\target\release\shotfreeze.exe` is current. The owner may still be running the older `snapshot-manager.exe`.
+
+## Next
+
+1. The owner creates the GitHub repository; push only `main` (TASK-43).
+2. Licence notices of the dependencies in the installer (TASK-43, needed before offering a download).
+3. Scrolling capture: the remaining live checks (TASK-39.4 criterion 3, TASK-39.6 on a scaled monitor).
+
+## Waiting for the owner
+
+- Trying scrolling capture by hand (TASK-39.6, part C of `docs/scrolling-test-plan.md`).
+- How stopping a scrolling capture should work (TASK-39.5).
+- The questions about the Chrome extension (notes of TASK-17), before TASK-36 to 38.
+- Moving from Backlog.md to GitHub Issues (TASK-44).
+
+## Known limits
+
+- Window captures from a scrolling capture can show bits of the scrollbar.
+- Videos 577 to 719 lines high recorded before 2026-12-24 play with wrong colours; new ones are right.
+- A really full disk during a recording was only simulated.

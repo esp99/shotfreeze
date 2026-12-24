@@ -18,7 +18,8 @@ Early version, tested on Windows 11 only. There is no download yet: build it as 
 
 - [User guide](docs/user-guide.md): using the app and where data lives
 - [Code map](docs/code-map.md): what each source file does
-- [Handoff](docs/handoff.md): current state, verification status, and testing tips
+- [Handoff](docs/handoff.md): current state and what is next
+- [Testing](docs/testing.md): checking the app live
 - [Product scope and stack](docs/product.md)
 
 ## Building on Windows

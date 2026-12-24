@@ -1,55 +1,39 @@
 # Shotfreeze
 
-Local, offline Windows screenshot app (capture, library, non-destructive editor) built with Tauri 2: Rust back end, TypeScript and Vite front end.
+Local, offline Windows screenshot app (capture, library, non-destructive editor, screen recording) built with Tauri 2: Rust back end in `src-tauri/`, TypeScript and Vite front end in `src/`.
 
-## Read when needed
+## Read only when the task needs it
 
-Read these only when the task calls for them.
+- `docs/code-map.md`: which file does what. Grep it for a topic before looking for code.
+- `docs/user-guide.md`: user-facing behaviour. Grep it for the feature you change, and update every place that mentions it.
+- `docs/handoff.md`: current state and open checks. Read when continuing earlier work.
+- `docs/testing.md`: running a test copy of the app, live checks, known traps. Read before testing the app.
+- `docs/product.md`: scope and stack. Read before adding a feature or dependency.
+- `README.md` is for people; everything in it that you need is here.
 
-- `docs/product.md`: product scope and stack choices. Read before adding or changing features or dependencies.
-- `docs/code-map.md`: what each source file does. Read before looking for or changing code.
-- `docs/handoff.md`: current state, pending checks, and testing tips. Read before continuing earlier work or testing the app.
-- `docs/user-guide.md`: user-facing behaviour and data locations. Read before changing behaviour, and update it afterwards.
+## Commands
 
-## Working in this repository
+- `npm.cmd test`, `npx tsc --noEmit`: front-end tests and types. `cargo test` in `src-tauri`: Rust tests.
+- `npm.cmd run tauri dev`: run the app. `scripts\build-release.ps1`: build for sharing (a plain build contains the Windows user name).
 
-- Keep application logic in readable Rust. Use descriptive names and explain unfamiliar Rust patterns where a comment would help the owner follow the code.
-- Track work in Backlog.md (`backlog/`). Pick up tasks from the backlog, keep their status and acceptance criteria current, and add new tasks rather than expanding scope silently.
-- Keep `.operator/` out of Git. Use it for local test captures and scratch output. Keep personal screenshots out of commits and shared artifacts.
-- Keep Git local unless the owner asks to set up a remote.
-- Keep the handoff in `docs/handoff.md` short and current.
-- Verify changes through the Windows app. When touching capture, check region, window, and full-screen capture on each monitor, including a scaled display. When touching the editor, check that annotations survive close and reopen and that exported PNGs match what the editor shows.
+## Rules
+
+- Keep application logic in readable Rust. Use descriptive names, and explain unfamiliar Rust patterns where a comment helps the owner follow the code.
+- Verify changes through the Windows app. Capture: check region, window, and full screen on each monitor, including a scaled one. Editor: check that annotations survive close and reopen and that exported PNGs match the editor.
+- The repository is public. Never write the owner's name, user folder, or personal screenshots in tracked files. Scratch output and test captures go in `.operator/`, which Git ignores.
+- Ask before pushing, and push only `main`.
+- Keep `docs/handoff.md` under 40 lines: replace what is out of date instead of adding a session log.
 
 ## Keeping context small
 
-Everything read stays in context for the rest of the session, so read only what the step needs.
-
-- Find code with `docs/code-map.md` and grep, then read line ranges. Do not print whole source files, especially several at once.
-- View only the Backlog tasks you need. Use `backlog task list --plain` for status, not a loop of `task view`.
-- Keep task implementation notes and final summaries short: what changed, decisions, and open points.
+- Search `src` or `src-tauri/src`, not the whole repository, then read line ranges. Do not print whole source files.
 - Crop or shrink screenshots before viewing them.
-- Sub-agents for parallel tickets get a short brief: the task ID, the files and line ranges that matter, the checks to run, and what the parent will handle (status, merging, docs). They read their own task, not the README or the whole conversation.
+- Give sub-agents a short brief: the task, the files and line ranges that matter, and the checks to run.
 
-<!-- BACKLOG.MD GUIDELINES START -->
-<!-- backlog.md-instructions-version: 1.57.4 -->
-<CRITICAL_INSTRUCTION>
+## Tasks
 
-## Backlog.md Workflow
+Work is tracked with the `backlog` CLI. For questions and small, obvious edits, skip it.
 
-This project uses Backlog.md for task and project management.
-
-**At the beginning of each conversation in this project, run `backlog instructions overview` before answering or taking action. Re-read it only if you have not read it yet in the current conversation.**
-
-Use the overview to decide whether to search, read, create, or update Backlog tasks.
-
-Before task lifecycle actions, read the matching detailed guide:
-- `backlog instructions task-creation` before creating or splitting tasks
-- `backlog instructions task-execution` before planning, changing status or assignee, adding a plan or implementation notes, or implementing task work
-- `backlog instructions task-finalization` before checking acceptance criteria, writing final summaries, or moving tasks to terminal statuses
-
-Use `backlog <command> --help` before running unfamiliar commands. Help shows options, fields, and examples.
-
-Do not edit Backlog task, draft, document, decision, or milestone markdown files directly. Use the `backlog` CLI so metadata, relationships, and history stay consistent.
-
-</CRITICAL_INSTRUCTION>
-<!-- BACKLOG.MD GUIDELINES END -->
+- Find: `backlog task list --status "To Do" --plain`, `backlog search "words" --plain`, `backlog task view TASK-12 --plain`.
+- Before creating, starting, or finishing a task, read `backlog instructions task-creation`, `task-execution`, or `task-finalization`.
+- Change tasks only through the CLI, never by editing files in `backlog/`. Add new tasks rather than expanding scope silently. Keep notes and summaries short.
