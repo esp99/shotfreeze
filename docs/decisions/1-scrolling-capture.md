@@ -24,7 +24,7 @@ Use option 1 as the default: synthetic wheel scrolling with exact row-hash match
 ## Consequences
 
 <!-- SECTION:CONSEQUENCES:BEGIN -->
-The stitcher is a pure function over frames and can be unit-tested with synthetic images. Capture runs on a background thread with a small stop control; Esc or a click stops early and keeps what was captured. Needs tolerance for blinking carets and animated content (ignore a few mismatched rows) and a height limit. Scaled monitors and region selection reuse the overlay; the selected region must sit inside one monitor.
+The stitcher is a pure function over frames and can be unit-tested with synthetic images. Capture runs on a background thread with a small stop control; Esc or Stop ends it early and keeps what was captured (until December 2026 a click did too, but the app below reacted to it). Needs tolerance for blinking carets and animated content (ignore a few mismatched rows) and a height limit. Scaled monitors and region selection reuse the overlay; the selected region must sit inside one monitor.
 <!-- SECTION:CONSEQUENCES:END -->
 
 ## Alternatives

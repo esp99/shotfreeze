@@ -10,7 +10,7 @@
 - `src-tauri/src/overlay.rs` runs a capture session.
   It creates one overlay window per monitor and reuses it, shows the overlays, saves the confirmed region (which can cover several monitors), takes full-screen captures without the overlay for the options panel (`capture_full_screen`), and then runs the after-capture action (copy and/or open the editor).
   The module comment describes the whole flow.
-- `src-tauri/src/scroll_capture.rs` runs a scrolling capture (started from the overlay with S, `overlay_scroll_capture`): opens the control bar (`scroll-control.html`, `src/scroll-control.ts`; its texts and buttons per status are in `src/scroll-status.ts`), sends wheel input, grabs the region after each step, feeds the stitcher, falls back to manual scrolling when the window does not scroll, and saves the result like any capture.
+- `src-tauri/src/scroll_capture.rs` runs a scrolling capture (started from the overlay with S, `overlay_scroll_capture`): opens the control bar (`scroll-control.html`, `src/scroll-control.ts`; its texts and buttons per status are in `src/scroll-status.ts`), sends wheel input, grabs the region after each step, feeds the stitcher, keeps Esc for itself while it runs (`EscapeKey`), falls back to manual scrolling when the window does not scroll, and saves the result like any capture.
   The module comment describes the flow.
 - `src-tauri/src/scroll_stitch.rs` stitches the frames of a scrolling capture into one tall image (`ScrollStitcher`): finds how far the content moved between frames, keeps fixed headers and footers once, reports the end of the content, and says when a frame lies above the last one or fits nowhere.
   It refuses doubtful matches, because in a list of numbered files every row looks alike.

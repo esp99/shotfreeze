@@ -239,10 +239,13 @@ fn main() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _shortcut, event| {
-                    // Only one hotkey is registered, so any press means "capture", or
-                    // "stop" while a video is being recorded.
-                    if event.state() == ShortcutState::Pressed && !record_session::stop_with_hotkey(app) {
+                .with_handler(|app, shortcut, event| {
+                    if event.state() != ShortcutState::Pressed {
+                        return;
+                    }
+                    // Esc is registered only while a scrolling capture runs. Any other press
+                    // is the capture hotkey: "capture", or "stop" while a video is recorded.
+                    if !scroll_capture::stop_with_escape(app, shortcut) && !record_session::stop_with_hotkey(app) {
                         start_capture(app);
                     }
                 })

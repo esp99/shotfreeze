@@ -19,6 +19,12 @@ pub struct HotkeyStatus {
     pub error: Option<String>,
 }
 
+/// Esc without Ctrl, Alt, Shift, or the Windows key. A scrolling capture registers it while
+/// it runs (see `scroll_capture::EscapeKey`).
+pub fn escape() -> Shortcut {
+    Shortcut::new(None, Code::Escape)
+}
+
 pub fn parse_shortcut(text: &str) -> Result<Shortcut, String> {
     text.trim()
         .parse::<Shortcut>()

@@ -30,9 +30,12 @@
 //!    itself, such as a code block in a chat, may have caught the wheel.
 //! 4. It stops at the end of the content, or at the height limit (the bar then says that
 //!    the rest is missing), or when the user
-//!    presses Esc, clicks anywhere outside the control window, or presses Stop. What was
-//!    captured so far is saved like any other capture, and the after-capture action
-//!    runs. Cancel throws it away.
+//!    presses Esc or Stop. What was captured so far is saved like any other capture, and
+//!    the after-capture action runs. Cancel throws it away.
+//!    The app being captured must not notice any of this: Esc is taken from Windows as a
+//!    hotkey while the capture runs (`EscapeKey`), so it does not also close a dialog
+//!    there, and the bar never takes the keyboard focus. A click elsewhere does not end
+//!    the capture, because the app below would react to it too.
 //! 5. Some apps ignore wheel input sent by other apps. When nothing moves at all, the bar
 //!    offers to go on by hand: the user scrolls, the region is grabbed about ten times a
 //!    second, and the same stitcher appends what scrolled into view (`scroll_by_hand`).
@@ -40,14 +43,17 @@
 //!    the content changed; what was captured so far is kept.
 
 use crate::capture::DesktopRect;
+use crate::capture_options::show_without_focus;
+use crate::hotkey;
 use crate::library::CaptureSource;
 use crate::scroll_stitch::{FrameOutcome, ScrollStitcher};
 use image::RgbaImage;
 use serde::Serialize;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
 pub const CONTROL_WINDOW_LABEL: &str = "scroll-control";
 /// The stitched image is never taller than this. The editor draws captures on a canvas,
@@ -84,6 +90,8 @@ const FAILURE_MESSAGE_TIME: Duration = Duration::from_secs(15);
 const DIRECTION_TRUST_TIME: Duration = Duration::from_secs(5);
 /// How often the user's keys and mouse are checked while waiting.
 const INPUT_POLL_INTERVAL: Duration = Duration::from_millis(15);
+/// How long the end of a capture waits at most for the user to let go of Esc.
+const ESCAPE_RELEASE_TIME: Duration = Duration::from_secs(2);
 /// Time for the hidden overlays to disappear from the screen before the first grab.
 const OVERLAY_HIDE_DELAY: Duration = Duration::from_millis(300);
 /// Time for Windows to deliver a wheel step to the window under the pointer before the
@@ -175,6 +183,10 @@ enum UserRequest {
 #[derive(Default)]
 pub struct ScrollCaptureState {
     request: AtomicU8,
+    /// Whether Esc is registered as a hotkey for the running capture (see `EscapeKey`).
+    escape_taken: AtomicBool,
+    /// Esc was pressed since the last look, as the hotkey reports it.
+    escape_pressed: AtomicBool,
     status: Mutex<Option<ScrollStatus>>,
 }
 
@@ -211,6 +223,7 @@ pub fn start(app: &AppHandle, target: ScrollTarget) {
     std::thread::spawn(move || {
         let state = app.state::<ScrollCaptureState>();
         state.request.store(UserRequest::Nothing as u8, Ordering::SeqCst);
+        let escape_key = EscapeKey::take(&app);
         let result = run_session(&app, &target);
         match result {
             Ok(Some(image)) => {
@@ -229,6 +242,8 @@ pub fn start(app: &AppHandle, target: ScrollTarget) {
             }
         }
         close_control_window(&app);
+        // Give Esc back before another capture may start.
+        drop(escape_key);
         state.status.lock().unwrap().take();
         crate::overlay::release_capture_lock(&app);
     });
@@ -289,12 +304,12 @@ fn capture_on_stage(stage: &Stage) -> Result<Option<RgbaImage>, String> {
     std::thread::sleep(HOVER_FADE_TIME);
     let mut stitcher = ScrollStitcher::new(stage.grab()?, MAX_STITCHED_HEIGHT);
     stage.publish(Phase::Scrolling, &stitcher);
-    let mut watcher = UserWatcher::new(stage.app, stage.bar);
+    let watcher = UserWatcher::new(stage.app);
 
-    let mut end = scroll_automatically(stage, &mut stitcher, &mut watcher)?;
+    let mut end = scroll_automatically(stage, &mut stitcher, &watcher)?;
     if matches!(end, SessionEnd::NoProgress | SessionEnd::Lost) {
         end = match ask_how_to_go_on(stage, &stitcher, end) {
-            UserRequest::ScrollByHand => scroll_by_hand(stage, &mut stitcher, &mut watcher)?,
+            UserRequest::ScrollByHand => scroll_by_hand(stage, &mut stitcher, &watcher)?,
             UserRequest::Stop => SessionEnd::Keep,
             _ => SessionEnd::Discard,
         };
@@ -317,13 +332,13 @@ fn ask_how_to_go_on(stage: &Stage, stitcher: &ScrollStitcher, end: SessionEnd) -
     };
     stage.publish(phase, stitcher);
     let state = stage.app.state::<ScrollCaptureState>();
-    input::forget_earlier_presses();
+    forget_earlier_escape(stage.app);
     loop {
         match state.take_request() {
             UserRequest::Nothing => {}
             request => return request,
         }
-        if input::escape_pressed() {
+        if escape_pressed(stage.app) {
             return on_escape;
         }
         std::thread::sleep(INPUT_POLL_INTERVAL);
@@ -332,9 +347,8 @@ fn ask_how_to_go_on(stage: &Stage, stitcher: &ScrollStitcher, end: SessionEnd) -
 
 /// Manual fallback: the user scrolls, the region is grabbed every `MANUAL_GRAB_INTERVAL`,
 /// and each grab goes to the stitcher. Ends with Done (`Stop`) or Esc, which keep the
-/// image, or Cancel. Clicks do not end it, so the user can drag a scrollbar.
-fn scroll_by_hand(stage: &Stage, stitcher: &mut ScrollStitcher, watcher: &mut UserWatcher) -> Result<SessionEnd, String> {
-    watcher.clicks_stop = false;
+/// image, or Cancel.
+fn scroll_by_hand(stage: &Stage, stitcher: &mut ScrollStitcher, watcher: &UserWatcher) -> Result<SessionEnd, String> {
     stage.publish(Phase::Manual, stitcher);
     let mut place = HandPlace::OnTrack;
     let mut shown = Phase::Manual;
@@ -398,7 +412,7 @@ impl HandPlace {
 }
 
 /// Scrolls with the wheel until the content ends, the user stops, or something fails.
-fn scroll_automatically(stage: &Stage, stitcher: &mut ScrollStitcher, watcher: &mut UserWatcher) -> Result<SessionEnd, String> {
+fn scroll_automatically(stage: &Stage, stitcher: &mut ScrollStitcher, watcher: &UserWatcher) -> Result<SessionEnd, String> {
     let mut notches: u32 = 1;
     // The largest scroll per notch seen so far. A frame grabbed while the content was
     // still moving shows too small a shift; taking the largest value keeps steps safe.
@@ -478,7 +492,7 @@ fn scroll_automatically(stage: &Stage, stitcher: &mut ScrollStitcher, watcher: &
 fn scroll_step(
     stage: &Stage,
     stitcher: &ScrollStitcher,
-    watcher: &mut UserWatcher,
+    watcher: &UserWatcher,
     notches: i32,
     wheel_place: usize,
     before: &RgbaImage,
@@ -548,7 +562,7 @@ fn pointer_place(
 /// the pointer rests on the region or on the bar's text, and then parks it again; or until
 /// the user takes it there from elsewhere. Returns how the capture ends if the user ends it
 /// meanwhile.
-fn wait_until_free_to_scroll(stage: &Stage, stitcher: &ScrollStitcher, watcher: &mut UserWatcher) -> Option<SessionEnd> {
+fn wait_until_free_to_scroll(stage: &Stage, stitcher: &ScrollStitcher, watcher: &UserWatcher) -> Option<SessionEnd> {
     if let Some(end) = watcher.check() {
         return Some(end);
     }
@@ -642,7 +656,7 @@ fn notches_back_down(shift: u32, pixels_per_notch: f64) -> u32 {
 /// capture meanwhile.
 fn grab_when_settled(
     stage: &Stage,
-    watcher: &mut UserWatcher,
+    watcher: &UserWatcher,
     before: &RgbaImage,
 ) -> Result<Result<RgbaImage, SessionEnd>, String> {
     if let Some(end) = watcher.wait(MIN_SETTLE_TIME) {
@@ -698,25 +712,92 @@ fn grab(monitor: &xcap::Monitor, target: &ScrollTarget) -> Result<RgbaImage, Str
         .map_err(|e| format!("Could not grab the screen: {e}"))
 }
 
-/// Watches for the user ending the capture: Esc, a mouse click outside the control
-/// window, or a button in the control window.
+// ---- Esc ----
+
+/// Keeps Esc for the capture while this value exists. Windows does not pass a registered
+/// hotkey on to the window in front, so Esc cannot also close a dialog or stop something
+/// in the app being captured. Only the message that the key was let go still arrives there;
+/// apps rarely act on it.
+///
+/// Giving the key back happens in `drop`, which Rust runs on every way out of the capture,
+/// a panic included. Otherwise Esc would stay dead in all other apps.
+struct EscapeKey {
+    app: AppHandle,
+}
+
+impl EscapeKey {
+    fn take(app: &AppHandle) -> Self {
+        let state = app.state::<ScrollCaptureState>();
+        state.escape_pressed.store(false, Ordering::SeqCst);
+        // Set first: the key may be pressed as soon as it is registered.
+        state.escape_taken.store(true, Ordering::SeqCst);
+        if let Err(error) = app.global_shortcut().register(hotkey::escape()) {
+            // Another app owns Esc. Then it is only watched (see `escape_pressed`).
+            eprintln!("Scrolling capture: Esc could not be registered: {error}");
+            state.escape_taken.store(false, Ordering::SeqCst);
+        }
+        EscapeKey { app: app.clone() }
+    }
+}
+
+impl Drop for EscapeKey {
+    fn drop(&mut self) {
+        let state = self.app.state::<ScrollCaptureState>();
+        if !state.escape_taken.load(Ordering::SeqCst) {
+            return;
+        }
+        // A key that is still held down repeats, and the repeats would reach the app in front.
+        let waiting_since = Instant::now();
+        while input::escape_held() && waiting_since.elapsed() < ESCAPE_RELEASE_TIME {
+            std::thread::sleep(INPUT_POLL_INTERVAL);
+        }
+        // This fails when the user changed the capture hotkey meanwhile, because that
+        // unregisters every hotkey. Esc is free then too.
+        let _ = self.app.global_shortcut().unregister(hotkey::escape());
+        state.escape_taken.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Called for every hotkey press. Returns true when it was Esc for a scrolling capture.
+pub fn stop_with_escape(app: &AppHandle, shortcut: &Shortcut) -> bool {
+    let state = app.state::<ScrollCaptureState>();
+    let ours = *shortcut == hotkey::escape() && state.escape_taken.load(Ordering::SeqCst);
+    if ours {
+        state.escape_pressed.store(true, Ordering::SeqCst);
+    }
+    ours
+}
+
+/// Whether Esc was pressed since the last call.
+fn escape_pressed(app: &AppHandle) -> bool {
+    let state = app.state::<ScrollCaptureState>();
+    // Changing the capture hotkey during the capture unregisters Esc as well.
+    if state.escape_taken.load(Ordering::SeqCst) && app.global_shortcut().is_registered(hotkey::escape()) {
+        state.escape_pressed.swap(false, Ordering::SeqCst)
+    } else {
+        input::escape_pressed()
+    }
+}
+
+fn forget_earlier_escape(app: &AppHandle) {
+    app.state::<ScrollCaptureState>().escape_pressed.store(false, Ordering::SeqCst);
+    let _ = input::escape_pressed();
+}
+
+/// Watches for the user ending the capture: Esc, or a button in the control window.
 struct UserWatcher {
     app: AppHandle,
-    /// Where the control window is; clicks there belong to its buttons.
-    control_bounds: DesktopRect,
-    /// Whether a click outside the bar ends the capture (not while scrolling by hand).
-    clicks_stop: bool,
 }
 
 impl UserWatcher {
-    fn new(app: &AppHandle, control_bounds: DesktopRect) -> Self {
-        // Forget key presses and clicks from before the capture started.
-        input::forget_earlier_presses();
-        UserWatcher { app: app.clone(), control_bounds, clicks_stop: true }
+    fn new(app: &AppHandle) -> Self {
+        // Forget key presses from before the capture started.
+        forget_earlier_escape(app);
+        UserWatcher { app: app.clone() }
     }
 
     /// Returns how the capture should end if the user asked for that, else `None`.
-    fn check(&mut self) -> Option<SessionEnd> {
+    fn check(&self) -> Option<SessionEnd> {
         match self.app.state::<ScrollCaptureState>().take_request() {
             UserRequest::Stop => {
                 eprintln!("Scrolling capture: Stop or Done pressed");
@@ -725,24 +806,15 @@ impl UserWatcher {
             UserRequest::Cancel => return Some(SessionEnd::Discard),
             UserRequest::ScrollByHand | UserRequest::Nothing => {}
         }
-        if input::escape_pressed() {
+        if escape_pressed(&self.app) {
             eprintln!("Scrolling capture: Esc pressed");
             return Some(SessionEnd::Keep);
-        }
-        // `&` (not `&&`) asks for the button state even when clicks do not stop, so a
-        // click made while scrolling by hand does not linger as "pressed since".
-        if input::mouse_button_pressed() & self.clicks_stop {
-            let on_control = input::pointer_position().is_some_and(|(x, y)| contains(self.control_bounds, x, y));
-            if !on_control {
-                eprintln!("Scrolling capture: click outside the control bar, stopping");
-                return Some(SessionEnd::Keep);
-            }
         }
         None
     }
 
     /// Sleeps for `duration`, checking the user's input meanwhile.
-    fn wait(&mut self, duration: Duration) -> Option<SessionEnd> {
+    fn wait(&self, duration: Duration) -> Option<SessionEnd> {
         let until = Instant::now() + duration;
         loop {
             if let Some(end) = self.check() {
@@ -778,12 +850,12 @@ fn show_failure(app: &AppHandle, error: String) {
     }
     let state = app.state::<ScrollCaptureState>();
     state.take_request();
-    input::forget_earlier_presses();
+    forget_earlier_escape(app);
     publish_status(app, ScrollStatus { phase: Phase::Failed, height: 0, width: 0, error: Some(error) });
     let shown_at = Instant::now();
     while shown_at.elapsed() < FAILURE_MESSAGE_TIME
         && state.take_request() == UserRequest::Nothing
-        && !input::escape_pressed()
+        && !escape_pressed(app)
     {
         std::thread::sleep(INPUT_POLL_INTERVAL);
     }
@@ -821,6 +893,8 @@ fn open_control_window(app: &AppHandle, target: &ScrollTarget) -> Result<Desktop
             .always_on_top(true)
             .skip_taskbar(true)
             .focused(false)
+            // WS_EX_NOACTIVATE: clicking it does not take the focus from the captured app.
+            .focusable(false)
             .visible(false)
             .build()
             .map_err(|e| format!("Could not open the scrolling capture control: {e}"))?,
@@ -832,7 +906,7 @@ fn open_control_window(app: &AppHandle, target: &ScrollTarget) -> Result<Desktop
     if let Ok(hwnd) = window.hwnd() {
         input::exclude_from_capture(hwnd);
     }
-    window.show().map_err(|e| e.to_string())?;
+    show_without_focus(&window);
     Ok(DesktopRect { x, y, width: width as u32, height: height as u32 })
 }
 
@@ -869,8 +943,8 @@ pub fn scroll_capture_request(app: AppHandle, action: String) {
 mod input {
     use windows::Win32::Foundation::{HWND, POINT};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_WHEEL, MOUSEINPUT, VIRTUAL_KEY,
-        VK_ESCAPE, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
+        GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_WHEEL, MOUSEINPUT,
+        VK_ESCAPE,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         GetCursorPos, SetCursorPos, SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WHEEL_DELTA,
@@ -918,27 +992,17 @@ mod input {
     /// `GetAsyncKeyState` sets the lowest bit when the key was pressed since the last
     /// call, and the highest bit while it is held down. Checking both catches short taps
     /// between two checks.
-    fn pressed(key: VIRTUAL_KEY) -> bool {
-        // SAFETY: plain call without pointers.
-        let state = unsafe { GetAsyncKeyState(key.0 as i32) } as u16;
-        state & 0x8001 != 0
-    }
-
     pub fn escape_pressed() -> bool {
-        pressed(VK_ESCAPE)
+        escape_state() & 0x8001 != 0
     }
 
-    pub fn mouse_button_pressed() -> bool {
-        // Evaluate all three, so each one's "pressed since" bit is cleared.
-        let left = pressed(VK_LBUTTON);
-        let right = pressed(VK_RBUTTON);
-        let middle = pressed(VK_MBUTTON);
-        left || right || middle
+    pub fn escape_held() -> bool {
+        escape_state() & 0x8000 != 0
     }
 
-    pub fn forget_earlier_presses() {
-        let _ = escape_pressed();
-        let _ = mouse_button_pressed();
+    fn escape_state() -> u16 {
+        // SAFETY: plain call without pointers.
+        unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 }
     }
 
     /// Leaves the window out of screenshots and screen recordings (Windows 10 2004 and
@@ -961,10 +1025,9 @@ mod input {
     pub fn escape_pressed() -> bool {
         false
     }
-    pub fn mouse_button_pressed() -> bool {
+    pub fn escape_held() -> bool {
         false
     }
-    pub fn forget_earlier_presses() {}
     pub fn exclude_from_capture<T>(_window: T) {}
 }
 

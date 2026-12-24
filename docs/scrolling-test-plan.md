@@ -86,7 +86,7 @@ Part A on the old code, then again on the new code:
 | 3. Pointer onto the Explorer list | Seen, worse than expected: rows missing inside the image | Every item once |
 | 4. By hand: one notch up, overshoot | Seen: "Lost the place" in both | Names the direction and continues without a gap |
 | 5. Content replaced; over 30,000 px | Seen: cut off without a word | Says so; the first also offers to go on by hand |
-| 6. Click on a link; Esc | Click: seen. Esc: not seen, because the bar has the keyboard focus | Not changed (TASK-39.5 waits for the owner) |
+| 6. Click on a link; Esc | Click: seen. Esc: not seen, because the bar has the keyboard focus | Changed on 2026-12-24 (issue #2), see below |
 | 7. Stop at once and during a step | 6 of 6 | 20 of 20, saved within about 0.3 s |
 | 8. Windows setting off | Not run | Not run |
 
@@ -104,5 +104,7 @@ Part B on commit 8d00d77, optimised development build. Every image ran from the 
 | Chrome, 30 late pictures | | Area 10916 px | 3.0 |
 
 Found in addition, and fixed: numbered files stitched with rows missing, even with a still mouse (TASK-39.8), pictures that load late (39.9), a code block in a chat catching the wheel (39.10), and panels that stand still beside the content (39.11).
+
+Issue #2, checked on 2026-12-24 with a page in Edge that writes down what it receives: a click no longer ends the capture; Esc ends it and its key press does not reach the page, also when held down, after a failure, while scrolling by hand, and when the capture hotkey is changed meanwhile; afterwards Esc reaches the page again. The page keeps the keyboard focus, also when Stop is pressed. Only the release of Esc still arrives there. A blinking caret in the captured page changes neither the image nor the time.
 
 Known limits: a panel beside the content is repeated in the image beside every added part. Moving content such as a video can still make the capture lose its place; the bar then says so.

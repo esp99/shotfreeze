@@ -45,7 +45,9 @@
     A small bar under the area shows the size so far; it never appears in the image.
     The capture ends by itself at the bottom of the content.
     At 30,000 pixels it ends too, and the bar says for a few seconds that the rest is not in the image.
-    **Esc**, a click outside the bar, or **Stop** ends it early and keeps what was captured; **Cancel** throws it away.
+    **Esc** or **Stop** ends it early and keeps what was captured; **Cancel** throws it away.
+    The app you capture does not notice: Esc does nothing else while the capture runs, and the bar does not take the keyboard focus.
+    A click anywhere else does not end the capture; the window you click reacts to it as usual.
     You can keep your hand on the mouse: a nudge changes nothing.
     If you move the pointer along the bar or onto the area, scrolling pauses until the pointer has rested there for half a second; then the app takes it back to the bar and goes on.
     Over **Stop** and **Cancel**, or anywhere else on the screen, the capture stays paused and the app leaves the pointer alone.
@@ -59,7 +61,7 @@
     If you scroll more than about a screen at once, the bar says **Too fast: scroll back up a little**; if you scroll up, it says **Scroll down to go on**.
     Nothing is lost: the capture continues as soon as the last part captured is in view again.
     If the picture fits nowhere for five seconds, the bar asks you to go back to the last part captured.
-    **Done** or **Esc** saves; clicks do not end it, so you can also drag the scrollbar.
+    **Done** or **Esc** saves; you can also drag the scrollbar.
   - If the content changes during the capture so that the pictures no longer fit together, the bar says **Lost the place** and offers the same choices; what was captured so far is kept, and Esc saves it.
     If a scrolling capture fails, the bar shows the reason until you press **Close** (or for 15 seconds).
   - **Esc** or a right-click steps back: it drops a selection you are dragging or adjusting, so you can choose again on the same frozen screen.
